@@ -162,9 +162,18 @@ DEFAULT_LAYOUT = "fit"          # "fit", "cam" ou "clipflow"; troque no .env com
 # vermelha com a legenda e a linha fixa "curta, comente e compartilhe" e o GAMEPLAY preenchendo o resto
 # (recorte central, sem barras). A câmera é recortada na proporção do bloco, com uma folga em volta da caixa
 # indicada (IA, --webcam ou --camera). Sem câmera encontrada (ou nos modos IA/áudio original), sai no layout fit.
+# Tarja animada (30/11): a arte "Play & Cena" (vídeo curto, sem som, já em 1080x325) toca em LOOP no lugar da faixa
+# vermelha, no layout câmera + gameplay (cam/personalizado, com a legenda por cima) e no tela inteira (fit, com o título
+# em branco por cima). A arte já traz "INSCREVA-SE - CURTA - COMENTE", então a nossa linha fixa não é desenhada sobre ela.
+# Sem o arquivo (ou com CORTES_TARJA_ANIMADA=0) volta a faixa vermelha de antes, na mesma altura.
+TARJA_ALTURA = 325              # 1080 x 325 = a proporção da arte (3,3:1): não achata nem perde definição
+TARJA_VIDEO = Path(__file__).parent / "assets" / "tarja_animada.mp4"
+TARJA_TITULO_CENTRO_Y = 150     # centro do título (px, dentro da tarja): o meio da área escura da arte
+TARJA_TITULO_MAX_LARGURA = 860  # px; dentro das bordas brilhantes da arte
+TARJA_TITULO_TAMANHO = 64       # fonte inicial do título (encolhe até caber; se não couber, quebra em 2 linhas)
 CAM_TOP_HEIGHT = 600            # altura do bloco da câmera
-CAM_BAND_HEIGHT = 220           # altura da faixa vermelha (legenda em cima, linha fixa embaixo)
-CAM_GAME_HEIGHT = VERTICAL_HEIGHT - CAM_TOP_HEIGHT - CAM_BAND_HEIGHT   # 1100
+CAM_BAND_HEIGHT = TARJA_ALTURA  # altura da tarja (legenda no meio; na faixa vermelha de reserva, linha fixa embaixo)
+CAM_GAME_HEIGHT = VERTICAL_HEIGHT - CAM_TOP_HEIGHT - CAM_BAND_HEIGHT   # 995
 CAM_CROP_MARGIN = 0.06          # folga em volta da caixa da câmera (fração do tamanho)
 CAM_MIN_CROP_FRAC = 0.18        # o recorte nunca é menor que isso da largura do vídeo (caixa só do rosto => amplia demais)
 CAM_WARN_UPSCALE = 2.2          # acima disso a câmera pode ficar borrada: avisa e anota no .json
@@ -178,9 +187,9 @@ ESPELHAR = False                # espelha o vídeo na horizontal (edição); vem
 CUSTOM_CAM_MIN_HEIGHT = 300
 CUSTOM_CAM_MAX_HEIGHT = 1100
 CUSTOM_ORDERS = ("cam_primeiro", "game_primeiro")
-CAM_SUBTITLE_CENTER_Y = 86      # centro da legenda (px, dentro da faixa)
-CAM_BAND_CTA_SIZE = 34          # fonte da linha fixa dentro da faixa
-CAM_BAND_CTA_Y = 160            # posição vertical (px dentro da faixa) da linha fixa
+CAM_SUBTITLE_CENTER_Y = TARJA_TITULO_CENTRO_Y   # centro da legenda (px, dentro da tarja)
+CAM_BAND_CTA_SIZE = 34          # fonte da linha fixa dentro da faixa vermelha de reserva
+CAM_BAND_CTA_Y = 270            # posição vertical (px dentro da faixa) da linha fixa (a da arte fica na mesma altura)
 FIT_BACKGROUND = "blur"         # "blur" (fundo desfocado) ou "black" (preto); .env: CORTES_FUNDO
 FIT_SHOW_HOOK = True            # faixa do gancho acima do vídeo, se sobrar espaço
 FIT_SUBTITLE_BELOW_VIDEO = False  # True (só na edição do corte): a legenda karaokê vai para baixo do vídeo, não por cima
@@ -3992,7 +4001,20 @@ def export_fit_layout(input_path, output_path, ass_path, hook_data, effective_du
         src_w, src_h = get_video_dimensions(input_path)
         _, fg_h = fit_geometry(src_w, src_h)
         free_top = (h - fg_h) // 2 if fg_h else 0
-        if free_top >= CLIPFLOW_HOOK_BAR_HEIGHT + FIT_HOOK_GAP:
+        tarja = tarja_animada()
+        if tarja and free_top >= TARJA_ALTURA + FIT_HOOK_GAP:          # a arte em loop, com o título em branco por cima
+            y = free_top - TARJA_ALTURA - FIT_HOOK_GAP
+            cmd += entrada_tarja(tarja, effective_duration)
+            graph += f";{filtro_tarja(f'[{next_input}:v]', 'tarja')};{label}[tarja]overlay=0:{y}[comtarja]"
+            label = "[comtarja]"
+            next_input += 1
+            titulo_png = TEMP_DIR / "tarja_titulo.png"
+            if create_tarja_title_image(hook_data.get("titulo_gancho", ""), titulo_png):
+                cmd += ["-loop", "1", "-framerate", "30", "-t", str(effective_duration), "-i", str(titulo_png)]
+                graph += f";{label}[{next_input}:v]overlay=0:{y}[withhook]"
+                label = "[withhook]"
+                next_input += 1
+        elif not tarja and free_top >= CLIPFLOW_HOOK_BAR_HEIGHT + FIT_HOOK_GAP:
             banner_path = TEMP_DIR / "banner_gancho.png"
             if create_hook_banner_image(hook_data.get("titulo_gancho", ""), hook_data.get("pergunta_cta", ""), banner_path,
                                         cta_line=banner_cta_line()):
@@ -4289,6 +4311,144 @@ def custom_geometry(src_w, src_h, layout):
     }
 
 
+def tarja_animada():
+    """Caminho do vídeo da tarja animada, ou None (arquivo ausente ou CORTES_TARJA_ANIMADA=0: faixa vermelha)."""
+    if (os.environ.get("CORTES_TARJA_ANIMADA") or "").strip().lower() in ("0", "false", "nao", "não", "off", "no"):
+        return None
+    return TARJA_VIDEO if Path(TARJA_VIDEO).is_file() else None
+
+
+def entrada_tarja(caminho, duracao):
+    """Opções de entrada do ffmpeg para a tarja animada tocar em loop pelo tempo do corte."""
+    return ["-stream_loop", "-1", "-t", f"{float(duracao):.3f}", "-i", str(caminho)]
+
+
+def filtro_tarja(entrada, rotulo, altura=None):
+    """Leva a tarja animada a 1080 x altura, quadrado (sar 1), 30 fps e yuv420p, pronta para empilhar/sobrepor."""
+    return (f"{entrada}scale={VERTICAL_WIDTH}:{altura or TARJA_ALTURA}:flags=lanczos,setsar=1,fps=30,"
+            f"format=yuv420p[{rotulo}]")
+
+
+def create_tarja_title_image(titulo, output_path):
+    """PNG transparente 1080 x TARJA_ALTURA com o título em BRANCO (contorno preto) no meio da arte animada.
+    Encolhe a fonte até caber em TARJA_TITULO_MAX_LARGURA; se nem assim couber, quebra em 2 linhas."""
+    titulo = re.sub(r"\s+", " ", str(titulo or "")).strip()
+    if not titulo:
+        return False
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        print("   ❌ Pillow não instalado. Instale com: pip install pillow")
+        return False
+    img = Image.new("RGBA", (VERTICAL_WIDTH, TARJA_ALTURA), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    font_paths = ["C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/impact.ttf", "C:/Windows/Fonts/ariblk.ttf",
+                  "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                  "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]
+
+    def fonte(tamanho):
+        for fp in font_paths:
+            try:
+                return ImageFont.truetype(fp, tamanho)
+            except OSError:
+                continue
+        return None
+
+    def largura(texto, f):
+        box = draw.textbbox((0, 0), texto, font=f, stroke_width=3)
+        return box[2] - box[0]
+
+    linhas, f = None, None
+    for tamanho in range(TARJA_TITULO_TAMANHO, 39, -2):          # 1 linha, de 64 até 40 px
+        f = fonte(tamanho)
+        if f is None:
+            break
+        if largura(titulo, f) <= TARJA_TITULO_MAX_LARGURA:
+            linhas = [titulo]
+            break
+    if linhas is None and f is not None:                          # 2 linhas, cortando no espaço mais perto do meio
+        palavras = titulo.split(" ")
+        if len(palavras) > 1:
+            meio = min(range(1, len(palavras)),
+                       key=lambda i: abs(len(" ".join(palavras[:i])) - len(" ".join(palavras[i:]))))
+            par = [" ".join(palavras[:meio]), " ".join(palavras[meio:])]
+        else:
+            par = [titulo]
+        for tamanho in range(54, 23, -2):
+            f = fonte(tamanho)
+            if all(largura(l, f) <= TARJA_TITULO_MAX_LARGURA for l in par):
+                linhas = par
+                break
+    if f is None:
+        print("   ⚠️  Nenhuma fonte TrueType encontrada para o título da tarja")
+        f = ImageFont.load_default()
+    if linhas is None:
+        linhas = [titulo]
+    alturas = [draw.textbbox((0, 0), l, font=f, stroke_width=3) for l in linhas]
+    passo = max(b[3] - b[1] for b in alturas) + 8
+    y = TARJA_TITULO_CENTRO_Y - (passo * len(linhas) - 8) // 2
+    for linha, box in zip(linhas, alturas):
+        x = (VERTICAL_WIDTH - (box[2] - box[0])) // 2 - box[0]
+        draw.text((x, y - box[1]), linha, font=f, fill=(255, 255, 255, 255), stroke_width=3, stroke_fill=(0, 0, 0, 255))
+        y += passo
+    try:
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        img.save(output_path, "PNG")
+        return True
+    except Exception as e:
+        print(f"   ❌ Erro ao salvar o título da tarja: {e}")
+        return False
+
+
+def preparar_tarja(origem, destino=None, executar=None):
+    """--preparar-tarja: transforma o vídeo da arte (qualquer tamanho, com ou sem borda preta em volta) no arquivo da
+    tarja animada, 1080 x TARJA_ALTURA, sem som, 30 fps, quase sem perda (CRF 16). Acha a arte com o cropdetect do
+    ffmpeg; se não achar, usa o quadro inteiro. Encaixa preenchendo (sem achatar): se a arte não tiver a proporção de
+    3,3:1, corta o mínimo nas bordas e avisa. Só troca o destino quando o novo arquivo fica pronto. True se deu certo."""
+    executar = executar or run_cmd
+    origem, destino = Path(origem), Path(destino or TARJA_VIDEO)
+    if not origem.is_file():
+        print(f"❌ Vídeo da tarja não encontrado: {origem}")
+        return False
+    ok, _, err = executar([FFMPEG.as_posix(), "-hide_banner", "-i", str(origem),
+                           "-vf", "cropdetect=limit=20:round=2:reset=0", "-f", "null", "-"], timeout=300)
+    achados = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", err or "")
+    largura, altura = get_video_dimensions(origem)
+    recorte = ""
+    if achados:
+        cw, ch, cx, cy = (int(v) for v in achados[-1])                # reset=0: o último é a área que junta todos os quadros
+        if cw >= 0.3 * (largura or cw) and ch >= 40 and (cw, ch) != (largura, altura):
+            recorte = f"crop={cw}:{ch}:{cx}:{cy},"
+            print(f"   🔎 Arte encontrada no vídeo: {cw}x{ch} a partir de ({cx}, {cy}) (o resto é borda)")
+        else:
+            cw, ch = largura, altura
+    else:
+        cw, ch = largura, altura
+    if cw and ch:
+        alvo = VERTICAL_WIDTH / TARJA_ALTURA
+        diferenca = (cw / ch) / alvo - 1
+        if abs(diferenca) > 0.08:
+            lado = "nas laterais" if diferenca > 0 else "em cima e embaixo"
+            print(f"   ⚠️  A arte tem proporção {cw / ch:.2f}:1 e a tarja {alvo:.2f}:1: corto um pouco {lado} para não achatar.")
+    tmp = destino.with_name(destino.stem + "_tmp" + destino.suffix)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    filtro = (f"{recorte}scale={VERTICAL_WIDTH}:{TARJA_ALTURA}:force_original_aspect_ratio=increase:flags=lanczos,"
+              f"crop={VERTICAL_WIDTH}:{TARJA_ALTURA},setsar=1,fps=30,format=yuv420p")
+    ok, _, err = executar([FFMPEG.as_posix(), "-y", "-hide_banner", "-loglevel", "error", "-i", str(origem),
+                           "-vf", filtro, "-an", "-c:v", "libx264", "-preset", "slow", "-crf", "16",
+                           "-profile:v", "high", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)], timeout=600)
+    if not ok or not tmp.is_file() or tmp.stat().st_size == 0:
+        print(f"❌ Não foi possível preparar a tarja: {(err or '')[-500:]}")
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
+    os.replace(str(tmp), str(destino))
+    print(f"✅ Tarja animada pronta: {destino} ({VERTICAL_WIDTH}x{TARJA_ALTURA}, em loop nos próximos cortes)")
+    return True
+
+
 def create_cam_band_image(cta_line, output_path):
     """Faixa vermelha 1080 x CAM_BAND_HEIGHT do layout cam: a legenda é desenhada sobre ela pelo ffmpeg
     (parte de cima) e a linha fixa (curta/comente/compartilhe) fica na parte de baixo. cta_line=None: só a faixa."""
@@ -4346,8 +4506,10 @@ def build_cam_cmd(input_path, output_path, ass_path, band_path, geo, effective_d
     else:                                     # layout cam: recorte central
         game_src = ""
     band_h = geo.get("band_h", CAM_BAND_HEIGHT)
+    animada = band_h > 0 and Path(band_path).suffix.lower() == ".mp4"     # tarja animada em loop (senão, a PNG vermelha)
+    faixa = "[faixa]" if animada else "[1:v]"
     primeiro, segundo = ("[cam]", "[game]") if geo["y_cam"] < geo["y_game"] else ("[game]", "[cam]")
-    ordem = f"{primeiro}[1:v]{segundo}" if band_h > 0 else f"{primeiro}{segundo}"
+    ordem = f"{primeiro}{faixa}{segundo}" if band_h > 0 else f"{primeiro}{segundo}"
     cam_extra = f",{CAM_SHARPEN}" if geo.get("ampliacao", 1) > CAM_SHARPEN_ABOVE else ""
     graph = (
         "[0:v]setpts=PTS-STARTPTS,split=2[a][b];"
@@ -4355,7 +4517,8 @@ def build_cam_cmd(input_path, output_path, ass_path, band_path, geo, effective_d
                       f"crop={geo['crop_w']}:{geo['crop_h']}:{geo['crop_x']}:{geo['crop_y']},",
                       geo.get("cam_encaixe", False), ESPELHAR, cam_extra) + ";"
         + graph_bloco("[b]", "game", w, geo["game_h"], game_src, geo.get("game_encaixe", False), ESPELHAR) + ";"
-        f"{ordem}vstack=inputs={3 if band_h > 0 else 2}[canvas]"
+        + (filtro_tarja("[1:v]", "faixa", band_h) + ";" if animada else "")
+        + f"{ordem}vstack=inputs={3 if band_h > 0 else 2}[canvas]"
     )
     label = "[canvas]"
 
@@ -4381,7 +4544,8 @@ def build_cam_cmd(input_path, output_path, ass_path, band_path, geo, effective_d
     return [
         FFMPEG.as_posix(), "-y", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts",
         "-i", str(input_path),
-        *(["-loop", "1", "-framerate", "30", "-t", str(effective_duration), "-i", str(band_path)] if band_h > 0 else []),
+        *((entrada_tarja(band_path, effective_duration) if animada
+           else ["-loop", "1", "-framerate", "30", "-t", str(effective_duration), "-i", str(band_path)]) if band_h > 0 else []),
         "-filter_complex", graph,
         "-map", "[vout]", "-map", "0:a?",
         "-af", af,
@@ -4414,15 +4578,18 @@ def process_cam_layout(input_path, output_path, webcam_pos, ass_path, hook_data,
     geo = custom_geometry(src_w, src_h, custom) if custom else cam_geometry(src_w, src_h, webcam_pos)
     if geo is None:
         return to_fit("caixa da câmera/gameplay inválida")
-    band_path = TEMP_DIR / "faixa_cam.png"
-    if geo.get("band_h", CAM_BAND_HEIGHT) > 0 and not create_cam_band_image(banner_cta_line(), band_path):
-        return to_fit("não foi possível desenhar a faixa vermelha")
+    band_path = tarja_animada()                                   # a arte em loop; sem ela, a faixa vermelha
+    if band_path is None:
+        band_path = TEMP_DIR / "faixa_cam.png"
+        if geo.get("band_h", CAM_BAND_HEIGHT) > 0 and not create_cam_band_image(banner_cta_line(), band_path):
+            return to_fit("não foi possível desenhar a faixa vermelha")
+    nome_faixa = "tarja animada" if Path(band_path).suffix.lower() == ".mp4" else "faixa vermelha"
 
     if custom:
         print(f"   🎨 Layout personalizado '{custom.get('nome') or custom.get('slug')}': câmera ampliada {geo['ampliacao']:.2f}x, "
-              f"faixa vermelha com legenda, gameplay na caixa escolhida...")
+              f"{nome_faixa} com legenda, gameplay na caixa escolhida...")
     else:
-        print(f"   🎨 Layout cam: câmera em cima (ampliada {geo['ampliacao']:.2f}x), faixa vermelha com legenda, gameplay embaixo...")
+        print(f"   🎨 Layout cam: câmera em cima (ampliada {geo['ampliacao']:.2f}x), {nome_faixa} com legenda, gameplay embaixo...")
     if geo["ampliacao"] > CAM_WARN_UPSCALE:
         print(f"   ⚠️  A câmera é pequena no vídeo e foi ampliada {geo['ampliacao']:.1f}x: pode ficar borrada.")
     effective = final_duration if final_duration else clip_duration
@@ -6360,6 +6527,8 @@ def main():
                         help="Sugere títulos para um corte pronto (a IA lê a transcrição guardada) e imprime TITULOS_JSON=[...]")
     parser.add_argument("--sugerir-descricoes", metavar="CORTE.mp4", dest="sugerir_descricoes",
                         help="Sugere descrições para um corte ou vídeo longo prontos (a IA lê a transcrição/os momentos guardados) e imprime DESCRICOES_JSON=[...]")
+    parser.add_argument("--preparar-tarja", metavar="ARTE.mp4", dest="preparar_tarja",
+                        help="Prepara o vídeo da tarja animada (recorta a arte, 1080x325, sem som) e salva em assets/tarja_animada.mp4")
     parser.add_argument("--renderizar", metavar="CORTE.mp4",
                         help="Renderiza de novo um corte bruto com as opções salvas em cortes_prontos/_edicoes/ (usado pelo menu Editar da interface)")
     parser.add_argument("--cortes", type=int, metavar="N",
@@ -6432,6 +6601,12 @@ def main():
 
     if args.sugerir_descricoes:
         sys.exit(0 if suggest_descriptions_for_clip(args.sugerir_descricoes, args.biblioteca) else 1)
+
+    if args.preparar_tarja:
+        if not resolve_ffmpeg():
+            print(f"❌ ffmpeg não encontrado em {FFMPEG} nem no PATH")
+            sys.exit(1)
+        sys.exit(0 if preparar_tarja(args.preparar_tarja) else 1)
 
     if args.renderizar:
         if not resolve_ffmpeg():

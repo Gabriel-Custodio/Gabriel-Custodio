@@ -5,6 +5,7 @@ videos_longos/
 downloads/
 temp/
 *.mp4
+!assets/tarja_original.mp4
 *.mp3
 *.wav
 *.webm

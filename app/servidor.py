@@ -1384,6 +1384,37 @@ def criar_servidor(raiz, porta=PORTA_PADRAO, python=None):
     return Servidor(("127.0.0.1", porta), estado)
 
 
+def preparar_tarja_se_preciso(raiz, python=None, executar=None, iniciar=True):
+    """Tarja animada: se `assets/tarja_animada.mp4` ainda não existe e o vídeo original da arte
+    (`assets/tarja_original.mp4`) está no projeto, prepara a tarja UMA vez, em segundo plano
+    (`gerar_cortes.py --preparar-tarja`, com o ffmpeg do projeto). Enquanto não fica pronta, os cortes
+    saem com a faixa vermelha. Devolve a thread iniciada (ou None se não havia o que fazer)."""
+    raiz = Path(raiz)
+    pronta, original = raiz / "assets" / "tarja_animada.mp4", raiz / "assets" / "tarja_original.mp4"
+    if pronta.is_file() or not original.is_file() or not (raiz / "gerar_cortes.py").is_file():
+        return None
+    executar = executar or subprocess.run
+    comando = [python or sys.executable, str(raiz / "gerar_cortes.py"), "--preparar-tarja", str(original)]
+
+    def rodar():
+        try:
+            r = executar(comando, cwd=str(raiz), capture_output=True, text=True, encoding="utf-8",
+                         errors="replace", timeout=600)
+            ok = r.returncode == 0 and pronta.is_file()
+        except Exception as e:                                       # nunca derruba a interface
+            print(f"⚠️  Tarja animada: não foi possível preparar ({e}); os cortes saem com a faixa vermelha.")
+            return
+        print("✅ Tarja animada preparada (assets/tarja_animada.mp4)." if ok else
+              "⚠️  Tarja animada: o preparo falhou; os cortes saem com a faixa vermelha. "
+              "Rode no terminal: python gerar_cortes.py --preparar-tarja assets\\tarja_original.mp4")
+
+    print("🎞️  Preparando a tarja animada pela primeira vez (em segundo plano)...")
+    t = threading.Thread(target=rodar, daemon=True, name="preparar-tarja")
+    if iniciar:
+        t.start()
+    return t
+
+
 def main():
     parser = argparse.ArgumentParser(description="Interface local da Fábrica de Cortes")
     parser.add_argument("--porta", type=int, default=PORTA_PADRAO)
@@ -1408,6 +1439,7 @@ def main():
     print(f"  Projeto : {estado.raiz}")
     print("  Deixe esta janela aberta. Para encerrar: Ctrl+C.")
     print("=" * 60)
+    preparar_tarja_se_preciso(estado.raiz)
     if not args.sem_navegador:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

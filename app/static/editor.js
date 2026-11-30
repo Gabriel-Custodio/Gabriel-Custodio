@@ -3,7 +3,11 @@
    retrato, opções (tarja, legenda, resumo, chamada final) e renderização. Usa $, api, post e carregarCortes de app.js.
    Todo texto vindo do servidor entra na página com textContent. */
 
-const ED_LARGURA = 1080, ED_ALTURA = 1920, ED_FAIXA_ALTURA = 220;
+const ED_LARGURA = 1080, ED_ALTURA = 1920, ED_FAIXA_ALTURA = 325;   // = TARJA_ALTURA do gerar_cortes.py (a arte animada)
+const ED_LEGENDA_Y = 150;                                         // = CAM_SUBTITLE_CENTER_Y: a legenda no meio da arte
+const edTarjaImg = new Image();                                   // um quadro da tarja animada, só para a prévia
+edTarjaImg.onload = () => { try { edDesenharRetrato(); } catch (_) { /* editor ainda não aberto */ } };
+edTarjaImg.src = "/static/tarja_previa.jpg";
 const ED_CAM_MIN = 300, ED_CAM_MAX = 1100;
 const ED_MIN_LARGURA = 0.05;                       // caixa nunca menor que 5% da largura do quadro
 const ED_MIN_ALTURA = 0.05;                        // nem que 5% da altura
@@ -125,16 +129,21 @@ function edDesenharRetrato() {
     }
   }
   if (ED.tarja) {
-    edCtx.fillStyle = "#d91e18";
-    edCtx.fillRect(0, b.faixa * k, edCanvas.width, ED_FAIXA_ALTURA * k);
+    const arte = edTarjaImg.naturalWidth > 0;                     // a arte já traz "inscreva-se, curta, comente"
+    if (arte) edCtx.drawImage(edTarjaImg, 0, b.faixa * k, edCanvas.width, ED_FAIXA_ALTURA * k);
+    else { edCtx.fillStyle = "#d91e18"; edCtx.fillRect(0, b.faixa * k, edCanvas.width, ED_FAIXA_ALTURA * k); }
     edCtx.fillStyle = "#fff";
     edCtx.textAlign = "center";
     if ($("ed-legenda").checked) {
       edCtx.font = "bold 13px system-ui, sans-serif";
-      edCtx.fillText("LEGENDA", edCanvas.width / 2, (b.faixa + 100) * k + 4);
+      edCtx.strokeStyle = "#000"; edCtx.lineWidth = 3;
+      edCtx.strokeText("LEGENDA", edCanvas.width / 2, (b.faixa + ED_LEGENDA_Y) * k + 4);
+      edCtx.fillText("LEGENDA", edCanvas.width / 2, (b.faixa + ED_LEGENDA_Y) * k + 4);
     }
-    edCtx.font = "bold 9px system-ui, sans-serif";
-    edCtx.fillText("CURTA · COMENTE · COMPARTILHE", edCanvas.width / 2, (b.faixa + 178) * k);
+    if (!arte) {
+      edCtx.font = "bold 9px system-ui, sans-serif";
+      edCtx.fillText("CURTA · COMENTE · COMPARTILHE", edCanvas.width / 2, (b.faixa + 270) * k);
+    }
   } else if ($("ed-legenda").checked) {
     edCtx.fillStyle = "#fff";
     edCtx.textAlign = "center";

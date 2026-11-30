@@ -193,7 +193,7 @@ class TestLayoutPersonalizadoNoGerarCortes(unittest.TestCase):
     def test_caixa_com_a_proporcao_do_bloco_so_preenche_como_antes(self):
         # 960x569 na origem de 1920x1080 tem a proporção de 1080x640 (diferença menor que a tolerância)
         exato = {**SALVO, "cam": {"x": 0.1, "y": 0.1, "w": 0.5, "h": 569 / 1080},
-                 "game": {"x": 0.0, "y": 0.0, "w": 1056 / 1920, "h": 1056 * 1060 / 1080 / 1080}}
+                 "game": {"x": 0.0, "y": 0.0, "w": 1056 / 1920, "h": 1056 * (1920 - 640 - g.CAM_BAND_HEIGHT) / 1080 / 1080}}
         geo = g.custom_geometry(1920, 1080, g.normalize_saved_layout(exato))
         self.assertFalse(geo["cam_encaixe"] or geo["game_encaixe"])
         cmd = g.build_cam_cmd(self.dir / "in.mp4", self.dir / "out.mp4", None, self.dir / "faixa.png", geo, 30.0)
