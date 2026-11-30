@@ -38,12 +38,24 @@ class Base(unittest.TestCase):
 
 class TestMedidas(unittest.TestCase):
     def test_altura_da_tarja_mantem_a_proporcao_da_arte(self):
-        self.assertEqual(g.TARJA_ALTURA, 325)                                         # a arte tem 3,3:1 (1080 x 325)
+        self.assertEqual(g.TARJA_ALTURA, 326)                                         # a arte tem 3,3:1 (1080 x 326)
         self.assertEqual(g.CAM_BAND_HEIGHT, g.TARJA_ALTURA)
         self.assertEqual(g.CAM_TOP_HEIGHT + g.CAM_BAND_HEIGHT + g.CAM_GAME_HEIGHT, 1920)
-        self.assertEqual(g.CAM_GAME_HEIGHT, 995)
+        self.assertEqual(g.CAM_GAME_HEIGHT, 994)
         self.assertLess(g.CAM_SUBTITLE_CENTER_Y + 60, g.CAM_BAND_CTA_Y)               # a legenda não bate no "inscreva-se"
         self.assertEqual(g.TARJA_VIDEO.parent.name, "assets")
+
+    def test_todos_os_blocos_tem_altura_par(self):
+        # yuv420p guarda a cor em blocos 2x2: bloco de altura ímpar faz o ffmpeg falhar antes do 1º quadro
+        self.assertEqual(g.TARJA_ALTURA % 2, 0)
+        self.assertEqual(g.CAM_GAME_HEIGHT % 2, 0)
+        for ordem in ("cam_primeiro", "game_primeiro"):
+            for tarja in (True, False):
+                for altura in (300, 600, 601, 1093, 1100):          # 601/1093: layouts salvos com a tarja de 325
+                    geo = g.custom_geometry(1920, 1080, {**SALVO, "cam_altura": altura, "ordem": ordem, "tarja": tarja})
+                    for chave in ("cam_h", "band_h", "game_h", "y_cam", "y_band", "y_game"):
+                        self.assertEqual(geo[chave] % 2, 0, (ordem, tarja, altura, chave, geo[chave]))
+                    self.assertEqual(geo["cam_h"] + geo["band_h"] + geo["game_h"], 1920)
 
     def test_o_editor_usa_as_mesmas_medidas(self):
         js = (RAIZ / "app" / "static" / "editor.js").read_text(encoding="utf-8")
@@ -84,7 +96,7 @@ class TestLayoutCam(Base):
         self.assertEqual(cmd[i - 5:i], ["-stream_loop", "-1", "-t", "42.500", "-i"])   # loop pelo tempo do corte
         self.assertNotIn("-loop", cmd)                                                   # não é a imagem parada
         gr = grafo(cmd)
-        self.assertIn("[1:v]scale=1080:325:flags=lanczos,setsar=1,fps=30,format=yuv420p[faixa]", gr)
+        self.assertIn("[1:v]scale=1080:326:flags=lanczos,setsar=1,fps=30,format=yuv420p[faixa]", gr)
         self.assertIn("[cam][faixa][game]vstack=inputs=3", gr)
 
     def test_game_primeiro(self):
@@ -155,8 +167,9 @@ class TestTelaInteira(Base):
         gr = grafo(cmd)
         _, fg_h = g.fit_geometry(1920, 1080)
         y = (1920 - fg_h) // 2 - g.TARJA_ALTURA - g.FIT_HOOK_GAP
+        y -= y % 2
         self.assertIn("-stream_loop", cmd)
-        self.assertIn(f"[1:v]scale=1080:325:flags=lanczos,setsar=1,fps=30,format=yuv420p[tarja]", gr)
+        self.assertIn(f"[1:v]scale=1080:326:flags=lanczos,setsar=1,fps=30,format=yuv420p[tarja]", gr)
         self.assertIn(f"[canvas][tarja]overlay=0:{y}[comtarja]", gr)
         self.assertIn(f"[comtarja][2:v]overlay=0:{y}[withhook]", gr)                   # o título (PNG) por cima da arte
         self.assertIn(str(self.dir / "tarja_titulo.png"), cmd)
@@ -206,7 +219,7 @@ class TestTituloDaTarja(unittest.TestCase):
         destino = self.dir / "t.png"
         self.assertTrue(g.create_tarja_title_image("ELE NÃO ACREDITOU NISSO", destino))
         img, faixas = self.linhas_brancas(destino)
-        self.assertEqual(img.size, (1080, 325))
+        self.assertEqual(img.size, (1080, 326))
         self.assertEqual(img.getpixel((5, 5))[3], 0)                                      # fora do texto: transparente
         self.assertEqual(len(faixas), 1)
         meio = (faixas[0][0] + faixas[0][1]) / 2
@@ -258,15 +271,15 @@ class TestPrepararTarja(unittest.TestCase):
         with mock.patch.object(g, "get_video_dimensions", return_value=dims):
             return g.preparar_tarja(self.origem, self.destino, executar=self.ffmpeg(deteccao, falhar))
 
-    def test_recorta_a_arte_e_salva_1080x325_sem_som(self):
+    def test_recorta_a_arte_e_salva_1080x326_sem_som(self):
         log = "[Parsed_cropdetect_0] x1:0 crop=1880:560:4:240\n[Parsed_cropdetect_0] crop=1884:568:2:238\n"
         self.assertTrue(self.preparar(log))
         self.assertEqual(self.destino.read_bytes(), b"pronto")
         final = self.comandos[-1]
         vf = final[final.index("-vf") + 1]
         self.assertTrue(vf.startswith("crop=1884:568:2:238,"))                          # o último achado (reset=0)
-        self.assertIn("scale=1080:325:force_original_aspect_ratio=increase", vf)          # preenche: não achata
-        self.assertIn("crop=1080:325", vf)
+        self.assertIn("scale=1080:326:force_original_aspect_ratio=increase", vf)          # preenche: não achata
+        self.assertIn("crop=1080:326", vf)
         self.assertIn("-an", final)                                                       # sem som
         self.assertEqual(final[final.index("-crf") + 1], "16")
         self.assertFalse(list(self.destino.parent.glob("*_tmp*")))
@@ -274,7 +287,7 @@ class TestPrepararTarja(unittest.TestCase):
     def test_sem_borda_usa_o_quadro_inteiro(self):
         self.assertTrue(self.preparar("nada detectado"))
         vf = self.comandos[-1][self.comandos[-1].index("-vf") + 1]
-        self.assertTrue(vf.startswith("scale=1080:325"))
+        self.assertTrue(vf.startswith("scale=1080:326"))
 
     def test_deteccao_absurda_e_ignorada(self):
         self.assertTrue(self.preparar("crop=200:30:10:10"))

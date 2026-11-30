@@ -3,7 +3,7 @@
    retrato, opções (tarja, legenda, resumo, chamada final) e renderização. Usa $, api, post e carregarCortes de app.js.
    Todo texto vindo do servidor entra na página com textContent. */
 
-const ED_LARGURA = 1080, ED_ALTURA = 1920, ED_FAIXA_ALTURA = 325;   // = TARJA_ALTURA do gerar_cortes.py (a arte animada)
+const ED_LARGURA = 1080, ED_ALTURA = 1920, ED_FAIXA_ALTURA = 326;   // = TARJA_ALTURA do gerar_cortes.py (a arte animada)
 const ED_LEGENDA_Y = 150;                                         // = CAM_SUBTITLE_CENTER_Y: a legenda no meio da arte
 const edTarjaImg = new Image();                                   // um quadro da tarja animada, só para a prévia
 edTarjaImg.onload = () => { try { edDesenharRetrato(); } catch (_) { /* editor ainda não aberto */ } };
@@ -316,8 +316,8 @@ function edMostrarLayout() {
   $("ed-inteiro-info").hidden = empilhado;
   $("ed-pegar-quadro").hidden = !empilhado;                 // o vídeo e a linha do tempo servem aos dois layouts
   $("ed-tarja-rotulo").textContent = empilhado
-    ? "Tarja vermelha entre a câmera e o gameplay (com “CURTA · COMENTE · COMPARTILHE”)"
-    : "Tarja vermelha acima do vídeo (título do corte e “CURTA · COMENTE · COMPARTILHE”)";
+    ? "Tarja animada entre a câmera e o gameplay (a arte “Play & Cena” em loop, com a legenda no meio)"
+    : "Tarja animada acima do vídeo (a arte “Play & Cena” em loop, com o título do corte em branco)";
   if (empilhado) edAtualizar();
 }
 document.querySelectorAll('input[name="ed-layout"]').forEach((el) => el.addEventListener("change", edMostrarLayout));

@@ -162,18 +162,18 @@ DEFAULT_LAYOUT = "fit"          # "fit", "cam" ou "clipflow"; troque no .env com
 # vermelha com a legenda e a linha fixa "curta, comente e compartilhe" e o GAMEPLAY preenchendo o resto
 # (recorte central, sem barras). A câmera é recortada na proporção do bloco, com uma folga em volta da caixa
 # indicada (IA, --webcam ou --camera). Sem câmera encontrada (ou nos modos IA/áudio original), sai no layout fit.
-# Tarja animada (30/11): a arte "Play & Cena" (vídeo curto, sem som, já em 1080x325) toca em LOOP no lugar da faixa
+# Tarja animada (30/11): a arte "Play & Cena" (vídeo curto, sem som, já em 1080x326) toca em LOOP no lugar da faixa
 # vermelha, no layout câmera + gameplay (cam/personalizado, com a legenda por cima) e no tela inteira (fit, com o título
 # em branco por cima). A arte já traz "INSCREVA-SE - CURTA - COMENTE", então a nossa linha fixa não é desenhada sobre ela.
 # Sem o arquivo (ou com CORTES_TARJA_ANIMADA=0) volta a faixa vermelha de antes, na mesma altura.
-TARJA_ALTURA = 325              # 1080 x 325 = a proporção da arte (3,3:1): não achata nem perde definição
+TARJA_ALTURA = 326              # 1080 x 326 = a proporção da arte (3,3:1), não achata. PAR: o yuv420p exige altura par (325 quebrava o ffmpeg)
 TARJA_VIDEO = Path(__file__).parent / "assets" / "tarja_animada.mp4"
 TARJA_TITULO_CENTRO_Y = 150     # centro do título (px, dentro da tarja): o meio da área escura da arte
 TARJA_TITULO_MAX_LARGURA = 860  # px; dentro das bordas brilhantes da arte
 TARJA_TITULO_TAMANHO = 64       # fonte inicial do título (encolhe até caber; se não couber, quebra em 2 linhas)
 CAM_TOP_HEIGHT = 600            # altura do bloco da câmera
 CAM_BAND_HEIGHT = TARJA_ALTURA  # altura da tarja (legenda no meio; na faixa vermelha de reserva, linha fixa embaixo)
-CAM_GAME_HEIGHT = VERTICAL_HEIGHT - CAM_TOP_HEIGHT - CAM_BAND_HEIGHT   # 995
+CAM_GAME_HEIGHT = VERTICAL_HEIGHT - CAM_TOP_HEIGHT - CAM_BAND_HEIGHT   # 994
 CAM_CROP_MARGIN = 0.06          # folga em volta da caixa da câmera (fração do tamanho)
 CAM_MIN_CROP_FRAC = 0.18        # o recorte nunca é menor que isso da largura do vídeo (caixa só do rosto => amplia demais)
 CAM_WARN_UPSCALE = 2.2          # acima disso a câmera pode ficar borrada: avisa e anota no .json
@@ -4004,6 +4004,7 @@ def export_fit_layout(input_path, output_path, ass_path, hook_data, effective_du
         tarja = tarja_animada()
         if tarja and free_top >= TARJA_ALTURA + FIT_HOOK_GAP:          # a arte em loop, com o título em branco por cima
             y = free_top - TARJA_ALTURA - FIT_HOOK_GAP
+            y -= y % 2                                                  # posição par (yuv420p)
             cmd += entrada_tarja(tarja, effective_duration)
             graph += f";{filtro_tarja(f'[{next_input}:v]', 'tarja')};{label}[tarja]overlay=0:{y}[comtarja]"
             label = "[comtarja]"
@@ -4294,6 +4295,7 @@ def custom_geometry(src_w, src_h, layout):
     if min(cw, ch, gw, gh) < 16:
         return None
     cam_h = int(layout["cam_altura"])
+    cam_h -= cam_h % 2                        # par: o yuv420p não aceita bloco de altura ímpar (layout salvo com 325 de tarja)
     band_h = CAM_BAND_HEIGHT if layout.get("tarja", True) else 0
     game_h = VERTICAL_HEIGHT - cam_h - band_h
     cam_encaixe = precisa_encaixe(cw, ch, VERTICAL_WIDTH, cam_h)          # caixa de qualquer formato: aparece INTEIRA no bloco
@@ -6528,7 +6530,7 @@ def main():
     parser.add_argument("--sugerir-descricoes", metavar="CORTE.mp4", dest="sugerir_descricoes",
                         help="Sugere descrições para um corte ou vídeo longo prontos (a IA lê a transcrição/os momentos guardados) e imprime DESCRICOES_JSON=[...]")
     parser.add_argument("--preparar-tarja", metavar="ARTE.mp4", dest="preparar_tarja",
-                        help="Prepara o vídeo da tarja animada (recorta a arte, 1080x325, sem som) e salva em assets/tarja_animada.mp4")
+                        help="Prepara o vídeo da tarja animada (recorta a arte, 1080x326, sem som) e salva em assets/tarja_animada.mp4")
     parser.add_argument("--renderizar", metavar="CORTE.mp4",
                         help="Renderiza de novo um corte bruto com as opções salvas em cortes_prontos/_edicoes/ (usado pelo menu Editar da interface)")
     parser.add_argument("--cortes", type=int, metavar="N",
