@@ -2191,8 +2191,36 @@ def select_spaced_clips(all_candidates, segments, num_clips):
     return selected[:num_clips]
 
 
-def find_best_clips_gameplay_ai(segments, video_duration, api_key, num_clips=GAMEPLAY_DEFAULT_CLIPS):
-    """Seleciona os melhores trechos do modo Gameplay: candidatos reais + escolha da IA."""
+def assistir_candidatos(video_path, candidatos, api_key, limite, combinar=True):
+    """A IA ASSISTE os melhores candidatos (quadros + fala, modelo de visão do Groq) antes de virarem corte. Ver visao.py.
+
+    Vetado sai da lista; com `combinar` a nota mistura fala e visão. Sem vídeo, sem chave ou com CORTES_VISAO=0: nada muda.
+    """
+    import visao
+    if not video_path or not candidatos or not limite or not visao.ligada(api_key):
+        return candidatos
+    ordenados = sorted(candidatos, key=lambda c: float(c.get('score') or 0), reverse=True)
+    print(f"\n👁️  A IA vai ASSISTIR os {min(limite, len(ordenados))} melhor(es) trecho(s) (imagem + fala) antes de escolher...")
+
+    def chat(mensagens):
+        return groq_chat_with_fallback(mensagens, api_key, get_vision_models_to_try, max_tokens=1500, temperature=0.2,
+                                       timeout=90)
+
+    def um(c):
+        return visao.assistir(video_path, c['start'], c['end'], c.get('text', ''), ffmpeg=FFMPEG, chat=chat,
+                              pasta=TEMP_DIR / "visao", executar=lambda cmd: run_cmd(cmd, timeout=60)[0])
+
+    return visao.revisar(ordenados, um, limite, combinar=combinar)
+
+
+def limite_visao_cortes(num_clips):
+    """Quantos candidatos a IA assiste para N cortes: o dobro (mínimo 6), até visao.MAX_CORTES."""
+    import visao
+    return min(visao.MAX_CORTES, max(int(num_clips or 0) * 2, 6))
+
+
+def find_best_clips_gameplay_ai(segments, video_duration, api_key, num_clips=GAMEPLAY_DEFAULT_CLIPS, video_path=None):
+    """Seleciona os melhores trechos do modo Gameplay: candidatos reais + escolha da IA (+ a IA assistindo, com o vídeo)."""
     if not segments or not api_key:
         print("   ⚠️  Sem segmentos ou API key, usando método tradicional...")
         return find_best_clips(segments, video_duration, num_clips)
@@ -2215,21 +2243,25 @@ def find_best_clips_gameplay_ai(segments, video_duration, api_key, num_clips=GAM
     if not all_candidates:
         print("   ⚠️  IA não retornou candidatos, usando método tradicional...")
         return find_best_clips(segments, video_duration, num_clips)
+    all_candidates = assistir_candidatos(video_path, all_candidates, api_key, limite_visao_cortes(num_clips))
+    if not all_candidates:
+        print("   ⚠️  A IA assistiu e descartou todos os trechos: nenhum corte novo.")
+        return []
 
     return select_spaced_clips(all_candidates, segments, num_clips)
 
 
-def analyze_gameplay_video(segments, video_duration, api_key, num_clips, want_long):
+def analyze_gameplay_video(segments, video_duration, api_key, num_clips, want_long, video_path=None):
     """Devolve (cortes curtos, momentos com nota para o vídeo longo ou None).
 
     Sem vídeo longo é o caminho de sempre. Com ele, UMA análise (a mesma transcrição e as mesmas notas da IA)
     alimenta os dois: os cortes curtos saem do topo e o vídeo longo usa os momentos com nota alta.
     """
     if not want_long:
-        return find_best_clips_gameplay_ai(segments, video_duration, api_key, num_clips), None
+        return find_best_clips_gameplay_ai(segments, video_duration, api_key, num_clips, video_path), None
     if not segments or not api_key:
         print("   ⚠️  O vídeo longo precisa da transcrição e da GROQ_API_KEY (as notas vêm da IA): ele não será gerado.")
-        clips = find_best_clips_gameplay_ai(segments, video_duration, api_key, num_clips) if num_clips > 0 else []
+        clips = find_best_clips_gameplay_ai(segments, video_duration, api_key, num_clips, video_path) if num_clips > 0 else []
         return clips, None
 
     print("\n🤖 Modo Gameplay IA (cortes + vídeo longo): montando candidatos a partir da transcrição real...")
@@ -2237,6 +2269,9 @@ def analyze_gameplay_video(segments, video_duration, api_key, num_clips, want_lo
     print(f"   🧩 {len(pool)} trechos candidatos com fala suficiente em todo o vídeo")
     scored = score_bands(pool, video_duration, api_key, per_band=LONGO_CANDIDATOS_POR_FAIXA,
                          limit=LONGO_CANDIDATOS_POR_FAIXA)
+    if scored:                                              # UMA vez assistido serve aos cortes e ao vídeo longo
+        import visao
+        scored = assistir_candidatos(video_path, scored, api_key, visao.MAX_LONGO)
     clips = []
     if num_clips > 0:
         if not scored:
@@ -2328,6 +2363,9 @@ def analyze_second_source(url, api_key, streamer=None):
         pool = build_gameplay_candidates(segmentos, duracao)
         print(f"   🧩 {len(pool)} trechos candidatos com fala suficiente no segundo vídeo")
         scored = score_bands(pool, duracao, api_key, per_band=LONGO_CANDIDATOS_POR_FAIXA, limit=LONGO_CANDIDATOS_POR_FAIXA)
+        if scored:
+            import visao
+            scored = assistir_candidatos(video, scored, api_key, visao.MAX_LONGO)
         if not scored:
             print("   ⚠️  A IA não deu nota aos momentos do segundo vídeo: o vídeo longo usa só o primeiro.")
             return None
@@ -2779,6 +2817,8 @@ def save_clip_metadata(output_path, clip, hook_data, modo):
             "video_id": HISTORICO.video_key if HISTORICO else None,
             "video_url": HISTORICO.video_url if HISTORICO else None,
             "score_selecao": clip.get("score"),
+            "score_fala": clip.get("score_fala"),
+            "visao": clip.get("visao"),
             "clip_start": clip.get("start"),
             "clip_end": clip.get("end"),
             "clip_duration": clip.get("duration"),
@@ -5367,6 +5407,8 @@ def export_raw_gameplay(clip, segments, output_path, segment_path, hook_data, ho
         "motivo_selecao": clip.get('reason'),
         "fonte_selecao": clip.get('fonte'),
         "faixa_do_video": clip.get('band'),
+        "score_fala": clip.get('score_fala'),
+        "visao": clip.get('visao'),
         "clip_start": clip['start'],
         "clip_end": clip['end'],
         "clip_duration": clip['duration'],
@@ -6264,6 +6306,8 @@ def cut_and_export_gameplay(video_path, clip, segments, output_path, clip_num, w
         "motivo_selecao": clip.get('reason'),
         "fonte_selecao": clip.get('fonte'),
         "faixa_do_video": clip.get('band'),
+        "score_fala": clip.get('score_fala'),
+        "visao": clip.get('visao'),
         "clip_start": clip['start'],
         "clip_end": clip['end'],
         "clip_duration": clip['duration'],
@@ -6899,7 +6943,8 @@ def main():
             print(f"   ✅ Serão gerados {num_clips} cortes")
 
             if groq_api_key:
-                clips, pool_longo = analyze_gameplay_video(segments, video_duration, groq_api_key, num_clips, quer_longo)
+                clips, pool_longo = analyze_gameplay_video(segments, video_duration, groq_api_key, num_clips, quer_longo,
+                                                           video_path)
             else:
                 if quer_longo:
                     print("   ⚠️  O vídeo longo precisa da GROQ_API_KEY (as notas vêm da IA): ele não será gerado.")
@@ -6989,7 +7034,12 @@ def main():
             print(f"⚠️  Poucas palavras detectadas ({total_words}). Considere usar --audio ia")
 
     print(f"\n🧠 Analisando conteúdo para encontrar {NUM_CLIPS} melhores trechos ({TARGET_DURATION_MIN}-{TARGET_DURATION_MAX}s)...")
-    clips = find_best_clips(segments, video_duration)
+    import visao
+    if visao.ligada(groq_api_key):                          # a nota daqui é de outra escala: a IA assiste e só veta
+        clips = find_best_clips(segments, video_duration, NUM_CLIPS * 2)
+        clips = assistir_candidatos(video_path, clips, groq_api_key, NUM_CLIPS * 2, combinar=False)[:NUM_CLIPS]
+    else:
+        clips = find_best_clips(segments, video_duration)
 
     if not clips:
         print("❌ Não foi possível identificar trechos viáveis.")

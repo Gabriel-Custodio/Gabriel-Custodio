@@ -4,6 +4,9 @@ Quem decide é a NOTA do momento (0-10, a que o painel mostra): abaixo de 7,6 (7
 entra com "Potencial Alto". (Até 25/11 a régua era 6,5, com a faixa "Potencial Médio" de 6,5 a 7,5; com a régua em 7,6 essa
 faixa não ocorre mais, mas a classificação continua pronta caso a régua volte a baixar.) A IA NÃO veta: para os momentos que
 entram, ela lê a transcrição e escreve o título, a pergunta e o motivo (e dá a própria nota, guardada à parte).
+Antes disso a IA ASSISTE o corte (visao.py: quadros + fala, modelo de visão do Groq): se ela vir só menu, tela de
+carregamento, imagem parada sem graça ou um grito solto sem contexto, o corte é descartado como os de nota baixa; o que
+ela viu vai para o .json ("visao") e para o pedido do título. CORTES_VISAO=0 no .env desliga.
 O corte é o candidato que o monitor extraiu (a janela ancorada no pico) e vai para cortes_prontos/_brutos + uma cópia
 visível em cortes_prontos, com o .json no formato do modo Gameplay (legenda_segmentos, bruto, edicao) e a origem (live,
 canal, sinais). Dali segue o fluxo normal: Editar, linha do tempo, aprovar. Nome: CorteLive_AAAAMMDD_HHMMSS_notaN.N.mp4.
@@ -101,7 +104,8 @@ def montar_prompt(texto, resumo, duracao, canal_nome):
         "impacto, risada. Nota baixa é para saudação, enrolação, explicação de contexto, leitura de doações, conversa "
         "sem graça ou texto sem sentido (transcrição ruim).\n\n"
         f"SINAIS DETECTADOS (só contexto, NÃO são fatos do vídeo): {tipos}; {sinais}\n\n"
-        f"TRANSCRIÇÃO:\n{texto[:TEXTO_MAX_CHARS]}\n\n"
+        + (f"O QUE APARECE NA TELA (uma IA assistiu o trecho): {resumo['o_que_se_ve']}\n\n" if resumo.get("o_que_se_ve") else "")
+        + f"TRANSCRIÇÃO:\n{texto[:TEXTO_MAX_CHARS]}\n\n"
         "Responda APENAS com JSON válido neste formato:\n"
         '{"score": 8.5, "reason": "motivo curto (máx 60 caracteres)", '
         '"titulo_gancho": "TÍTULO EM CAIXA ALTA, MÁX 5 PALAVRAS", "pergunta_cta": "PERGUNTA CURTA?"}\n\n'
@@ -137,6 +141,30 @@ def julgar_groq(raiz, chave, texto, resumo, duracao, canal_nome):
             "titulo_gancho": titulo, "pergunta_cta": pergunta}
 
 
+def _visao(raiz):
+    """O módulo visao.py da raiz do projeto (o monitor roda como pacote; a raiz entra no caminho só aqui)."""
+    if str(raiz) not in sys.path:
+        sys.path.insert(0, str(raiz))
+    import visao
+    return visao
+
+
+def assistir_groq(raiz, chave, ffmpeg, video, duracao, texto, pasta, executar=None, contexto=""):
+    """A IA assiste o corte inteiro (quadros + fala). Veredito de visao.interpretar ou None."""
+    visao, g = _visao(raiz), _gerar_cortes(raiz)
+    run = executar or _padrao_executar
+
+    def exe(cmd):
+        return getattr(run(cmd, 60), "returncode", 1) == 0
+
+    def chat(mensagens):
+        return g.groq_chat_with_fallback(mensagens, chave, g.get_vision_models_to_try, max_tokens=1500, temperature=0.2,
+                                         timeout=90)
+
+    return visao.assistir(video, 0.0, duracao, texto, ffmpeg=ffmpeg, chat=chat, pasta=pasta, executar=exe,
+                          contexto=contexto, prefixo=f"v_{Path(video).stem}")
+
+
 def segmentos_do_corte(segmentos):
     """Garante o formato do .json: segmentos com start/end/text (e words com word/start/end), tempos em segundos do corte."""
     saida = []
@@ -163,7 +191,7 @@ class ProdutorCortes:
     """O gancho `ao_momento` do MonitorCanal: chame com (momento, caminho_do_corte_candidato)."""
 
     def __init__(self, raiz, canal, ffmpeg, chave=None, transcrever=None, julgar=None, executar=None, agora=datetime.now,
-                 pasta_temp=None, registrar=None):
+                 pasta_temp=None, registrar=None, assistir=None):
         """canal: {"plataforma", "canal", "nome", "layout", "url"} do cadastro (o que vai para o .json do corte)."""
         self.raiz = Path(raiz)
         self.saida = self.raiz / "cortes_prontos"
@@ -172,6 +200,8 @@ class ProdutorCortes:
         self.transcrever = transcrever or (lambda audio: transcrever_groq(self.raiz, audio, self.chave))
         self.julgar = julgar or (lambda texto, resumo, dur: julgar_groq(self.raiz, self.chave, texto, resumo, dur, canal.get("nome")))
         self.pasta_temp = Path(pasta_temp or (self.raiz / "temp_downloads" / "lives"))
+        self.assistir = assistir or (lambda video, dur, texto, contexto: assistir_groq(
+            self.raiz, self.chave, self.ffmpeg, video, dur, texto, self.pasta_temp, self.executar, contexto))
         self.log = registrar or (lambda msg, nivel="INFO": print(f"[{nivel}] {msg}", flush=True))
 
     # ------------------------------------------------------------------ decisão
@@ -191,6 +221,18 @@ class ProdutorCortes:
             return self.julgar(texto, resumo, duracao)
         except Exception as e:                                       # a IA nunca derruba o monitor
             self.log(f"a IA falhou ao escrever o título do corte: {e}", "WARN")
+            return None
+
+    def _assistir(self, caminho, duracao, texto, resumo):
+        """Veredito da IA que assiste (ou None: sem chave, CORTES_VISAO=0 ou falha). Nunca derruba o monitor."""
+        try:
+            if not self.chave or not _visao(self.raiz).ligada(self.chave, self.raiz):
+                return None
+            tipos = ", ".join(sorted((resumo.get("sinais") or {}).keys()))
+            contexto = f"o monitor da live marcou este trecho por um pico ({tipos})" if tipos else ""
+            return self.assistir(caminho, duracao, texto, contexto)
+        except Exception as e:                                       # a IA nunca derruba o monitor
+            self.log(f"a IA não conseguiu assistir o corte: {e}", "WARN")
             return None
 
     def _apagar(self, caminho):
@@ -225,9 +267,18 @@ class ProdutorCortes:
                 self._apagar(audio)
             texto = " ".join(s["text"] for s in segmentos).strip()
         palavras = len(texto.split())
+        visto = self._assistir(caminho, duracao, texto, resumo)
+        if visto and visto.get("descartar"):
+            self._apagar(caminho)                                    # vetado pelo que se viu: igual a nota baixa, sem arquivo
+            motivo = visto.get("motivo") or visto.get("o_que_se_ve") or "nada acontecendo na tela"
+            self.log(f"momento descartado pela IA que assistiu o corte (nota {nota:.1f}): {motivo}")
+            return {"resultado": "descartado", "nota": nota, "motivo": f"a IA assistiu e descartou: {motivo}"}
+        if visto and visto.get("o_que_se_ve"):
+            resumo = dict(resumo, o_que_se_ve=visto["o_que_se_ve"])
         ia = self._julgar(texto, resumo, duracao, palavras)
         try:
-            nome = self._exportar(momento, resumo, Path(caminho), duracao, segmentos, texto, palavras, nota, potencial, ia)
+            nome = self._exportar(momento, resumo, Path(caminho), duracao, segmentos, texto, palavras, nota, potencial, ia,
+                                  visto)
         except OSError as e:
             self.log(f"não foi possível guardar o corte bruto: {e}", "ERROR")
             return {"resultado": "erro", "nota": nota, "motivo": f"não foi possível guardar o corte: {e}"}
@@ -245,7 +296,7 @@ class ProdutorCortes:
             nome, n = f"{base}_{n}.mp4", n + 1
         return nome
 
-    def _exportar(self, momento, resumo, candidato, duracao, segmentos, texto, palavras, nota, potencial, ia):
+    def _exportar(self, momento, resumo, candidato, duracao, segmentos, texto, palavras, nota, potencial, ia, visto=None):
         canal = self.canal
         pasta_brutos = self.saida / BRUTOS
         pasta_brutos.mkdir(parents=True, exist_ok=True)
@@ -272,6 +323,7 @@ class ProdutorCortes:
             "potencial": potencial,
             "score_ia": round(ia["score"], 1) if ia and ia.get("score") is not None else None,
             "motivo_ia": (ia or {}).get("reason") or None,
+            "visao": visto or None,
             "clip_start": 0.0,
             "clip_end": round(duracao, 2),
             "clip_duration": round(duracao, 2),

@@ -184,7 +184,7 @@ function lvPintar(box, v) {
                     (v.reinicios ? ` · ${v.reinicios} reconexão(ões)` : "");
     if (v.enviar_cortes) {
       n.textContent += ` · ${v.cortes_enviados || 0} corte(s) enviado(s) para Cortes prontos` +
-                       (v.cortes_descartados ? ` (${v.cortes_descartados} descartado(s) por nota baixa)` : "") +
+                       (v.cortes_descartados ? ` (${v.cortes_descartados} descartado(s): nota baixa ou vetado pela IA que assistiu)` : "") +
                        (v.cortes_erro ? ` · ${v.cortes_erro} com erro` : "") + (v.ia ? " · IA ligada (escreve o título)" : " · IA desligada: sem GROQ_API_KEY no .env");
     }
     n.hidden = false;
