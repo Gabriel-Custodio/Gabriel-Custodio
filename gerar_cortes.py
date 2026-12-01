@@ -2317,10 +2317,53 @@ def _gravar_longo(video_path, escolhidos, resumo, segments, alvo_s, url=None, vi
     return json_path
 
 
-def _escolher_longo(candidatos, alvo_min, **opcoes):
-    """Escolhe os momentos e conta o que aconteceu (mesmo texto para o vídeo e para a live). (escolhidos, resumo) ou (None, resumo)."""
+def curar_historia(candidatos, alvo_s, streamer, api_key):
+    """A IA monta a HISTÓRIA do vídeo longo: escolhe os momentos que se conectam e escreve um capítulo para cada um.
+
+    Devolve (escolhidos, resumo) como `longos.selecionar`, ou None se não deu (sem chave, poucos momentos, IA fora do ar ou
+    resposta ruim): quem chama volta à escolha só por nota. Ver longos/historia.py.
+    """
     import longos
-    escolhidos, resumo = longos.selecionar(candidatos, alvo_min * 60, **opcoes)
+    historia = longos.historia
+    if not api_key:
+        return None
+    lista = historia.candidatos_para_ia(candidatos)
+    if len(lista) < historia.MIN_CANDIDATOS:
+        return None
+    print(f"   📖 A IA vai montar a história com {len(lista)} momento(s) (os que se conectam; os soltos ficam de fora)...")
+    resposta = groq_chat_with_fallback([{"role": "user", "content": historia.montar_prompt(lista, alvo_s, streamer)}],
+                                       api_key, get_text_models_to_try, max_tokens=3000, temperature=0.3)
+    plano = historia.interpretar(extract_json(resposta), len(lista))
+    if not plano:
+        print("   ⚠️  A IA não montou a história (sem resposta útil): o vídeo longo usa só a nota dos momentos.")
+        return None
+    return historia.escolher(lista, plano, alvo_s)
+
+
+def _escolher_longo(candidatos, alvo_min, curar=False, streamer=None, **opcoes):
+    """Escolhe os momentos e conta o que aconteceu (mesmo texto para o vídeo e para a live). (escolhidos, resumo) ou (None, resumo).
+
+    `curar=True`: a IA tenta montar a história (momentos que se conectam + capítulos); se não der, vale a escolha só por nota.
+    """
+    import longos
+    escolhidos, resumo = None, None
+    if curar and not opcoes.get("alternar"):
+        try:
+            curado = curar_historia(candidatos, alvo_min * 60, streamer, get_groq_key())
+        except Exception as erro:                                       # noqa: BLE001 - a história nunca derruba o vídeo longo
+            print(f"   ⚠️  Erro ao montar a história ({erro}): o vídeo longo usa só a nota dos momentos.")
+            curado = None
+        if curado and curado[1]["viavel"]:
+            escolhidos, resumo = curado
+            h = resumo["historia"]
+            print(f"   📖 História: {h['tema'] or '(sem tema)'}")
+            print(f"      {h['ia']} momento(s) escolhido(s) pela IA"
+                  + (f", {h['completados']} completado(s) por nota" if h["completados"] else "")
+                  + (f", {h['cenas_juntas']} união(ões) de momentos vizinhos em uma cena" if h["cenas_juntas"] else ""))
+        elif curado:
+            print(f"   ⚠️  A história da IA não deu um vídeo longo ({curado[1]['motivo']}): usando só a nota dos momentos.")
+    if escolhidos is None:
+        escolhidos, resumo = longos.selecionar(candidatos, alvo_min * 60, **opcoes)
     print(f"   🧮 {resumo['elegiveis']} momento(s) com nota {longos.NOTA_MINIMA:g} ou mais; "
           f"{resumo['escolhidos']} escolhido(s), {resumo['total_s'] / 60:.1f} min")
     if resumo["motivo"]:
@@ -2328,7 +2371,8 @@ def _escolher_longo(candidatos, alvo_min, **opcoes):
     if not resumo["viavel"]:
         return None, resumo
     for i, c in enumerate(escolhidos, 1):
-        print(f"  {i}. {c['start']:.1f}s - {c['end']:.1f}s ({c['duration']:.1f}s) | Nota: {float(c['score']):.1f} | {c.get('reason', '')}")
+        print(f"  {i}. {c['start']:.1f}s - {c['end']:.1f}s ({c['duration']:.1f}s) | Nota: {float(c['score']):.1f} | "
+              f"{c.get('capitulo') or c.get('reason', '')}")
     return escolhidos, resumo
 
 
@@ -2405,7 +2449,7 @@ def build_long_video(video_path, scored, segments, alvo_min, url=None, segunda=N
             extra = {"fontes": [{"n": 1, "url": url, "streamer": STREAMER_NOME, "momentos": por_fonte[0]},
                                 {"n": 2, "url": segunda["url"], "streamer": segunda["streamer"], "momentos": por_fonte[1]}]}
         else:
-            escolhidos, resumo = _escolher_longo(scored, alvo_min)
+            escolhidos, resumo = _escolher_longo(scored, alvo_min, curar=True, streamer=STREAMER_NOME)
             if escolhidos is None:
                 return None
         return _gravar_longo(video_path, escolhidos, resumo, segments, alvo_min * 60, url=url,
@@ -2435,7 +2479,10 @@ def build_long_from_live(canal_ref, alvo_min, horas=None):
         if not cortes:
             print("❌ Não há cortes deste canal para juntar: deixe o monitor assistir à live e gerar cortes antes.")
             return None
-        escolhidos, resumo = _escolher_longo(cortes, alvo_min, distancia_min_s=0)     # a sobreposição já é barrada pelo selecionar
+        nome_canal = next((c["streamer"] for c in cortes if c.get("streamer")), None)
+        load_env_file()                                             # a chave do Groq (a IA monta a história)
+        escolhidos, resumo = _escolher_longo(cortes, alvo_min, curar=True, streamer=nome_canal,
+                                             distancia_min_s=0)     # a sobreposição já é barrada pelo selecionar
         if escolhidos is None:
             return None
         nome = next((c["streamer"] for c in escolhidos if c.get("streamer")), None)
@@ -6189,7 +6236,7 @@ def render_edit_longo(name):
         resumo_info = cta_info = None
         resumo_motivo = cta_motivo = None
         if opts["resumo"]:
-            texto = longos.texto_para_resumo(caps, segs, duration)
+            texto = longos.texto_para_resumo(caps, segs, duration, tema=meta.get("tema"))
             resumo_info = add_summary_intro(tmp_out, texto, groq_api_key, STREAMER_NOME, formato="longo")
             resumo_motivo = None if resumo_info else EXTRAS_MOTIVO.get("resumo")
         if opts["cta"]:

@@ -97,6 +97,11 @@ def selecionar(candidatos, alvo_s, nota_minima=NOTA_MINIMA, distancia_min_s=DIST
         escolhidos = [c for rodada in zip_longest(*(porfonte[k] for k in sorted(porfonte, key=str))) for c in rodada
                       if c is not None]
 
+    return escolhidos, montar_resumo(escolhidos, total, alvo_s, nota_minima, len(elegiveis))
+
+
+def montar_resumo(escolhidos, total, alvo_s, nota_minima, elegiveis):
+    """O `resumo` que acompanha a escolha (também usado pela curadoria da história, em historia.py)."""
     viavel = len(escolhidos) >= MIN_MOMENTOS and total >= MIN_TOTAL_S
     curto = total < alvo_s * 0.9
     motivo = ""
@@ -106,5 +111,5 @@ def selecionar(candidatos, alvo_s, nota_minima=NOTA_MINIMA, distancia_min_s=DIST
     elif curto:
         motivo = (f"só havia momentos bons para {total / 60:.1f} min (alvo {alvo_s / 60:g} min): "
                   "o vídeo sai mais curto em vez de incluir momentos fracos")
-    return escolhidos, {"alvo_s": alvo_s, "total_s": round(total, 2), "elegiveis": len(elegiveis),
-                        "escolhidos": len(escolhidos), "curto": curto, "viavel": viavel, "motivo": motivo}
+    return {"alvo_s": alvo_s, "total_s": round(total, 2), "elegiveis": elegiveis,
+            "escolhidos": len(escolhidos), "curto": curto, "viavel": viavel, "motivo": motivo}

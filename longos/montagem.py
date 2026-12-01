@@ -103,7 +103,8 @@ def montar_bruto(origem, escolhidos, destino, pasta_temp, ffmpeg, executar, medi
             "inicio_video": round(inicio, 3), "fim_video": round(fim, 3),
             "inicio": round(cursor, 3), "fim": round(cursor + real, 3), "duracao": round(real, 3),
             "nota": cand.get("score"), "motivo": cand.get("reason") or "",
-            "titulo": cand.get("hook_title") or "", "faixa_do_video": cand.get("band"),
+            "titulo": cand.get("capitulo") or cand.get("hook_title") or "", "faixa_do_video": cand.get("band"),
+            "capitulo": cand.get("capitulo") or None, "gancho": cand.get("hook_title") or None, "cenas": cand.get("cenas"),
             "fonte_nota": cand.get("fonte"),
         })
         if fonte:                                                # corte de live: guarda de onde veio (e a legenda dele, tirada depois)
@@ -205,5 +206,10 @@ def metadados(momentos, segmentos, duracao_s, alvo_s, resumo, url=None, video_id
         "legenda_segmentos": legenda,
         "timestamp": (agora or datetime.now()).isoformat(),
     }
+    historia = resumo.get("historia")
+    if isinstance(historia, dict):                      # a IA montou a história: guarda o que ela decidiu (só neste caso)
+        dados["selecao"]["historia"] = historia
+        if historia.get("tema"):
+            dados["tema"] = historia["tema"]
     dados.update(extra or {})
     return dados

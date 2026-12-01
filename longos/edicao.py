@@ -227,18 +227,20 @@ def comando_final(ffmpeg, fonte, ass, duracao, saida, preset=PRESET_FINAL, crf=C
     return cmd + ["-filter_complex", grafo + "[vout]", "-map", "[vout]", "-map", "0:a?", "-af", ",".join(audio)] + codec
 
 
-def texto_para_resumo(caps, segmentos, duracao, maximo=2400):
+def texto_para_resumo(caps, segmentos, duracao, maximo=2400, tema=None):
     """Texto para a IA escrever a abertura narrada: "Momento N (TÍTULO): o que foi dito", na linha do tempo final.
 
     Só entram títulos e falas reais do vídeo (a abertura só pode usar o que está aqui). Sem capítulos, devolve a fala toda.
+    `tema`: o assunto que a IA viu ao montar a história do vídeo; vai na primeira linha (os capítulos já seguem a história).
     """
     segmentos = [s for s in segmentos or [] if s.get("text")]
+    cabecalho = f"ASSUNTO DO VÍDEO: {limpar_titulo(tema, 160)}\n" if tema and limpar_titulo(tema, 160) else ""
     if not caps:
-        return " ".join(s["text"].strip() for s in segmentos)[:maximo]
+        return cabecalho + " ".join(s["text"].strip() for s in segmentos)[:maximo]
     por_momento = min(300, max(60, maximo // len(caps) - 50))
     linhas = []
     for i, c in enumerate(caps):
         fim = caps[i + 1]["inicio"] if i + 1 < len(caps) else duracao
         fala = " ".join(s["text"].strip() for s in segmentos if s["end"] > c["inicio"] and s["start"] < fim)
         linhas.append(f"Momento {c['n']} ({c['titulo']}): {fala[:por_momento]}")
-    return "\n".join(linhas)[:maximo]
+    return cabecalho + "\n".join(linhas)[:maximo]
