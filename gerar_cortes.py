@@ -2804,8 +2804,10 @@ def extract_video_segment(video_path, start_time, duration, output_path):
     return True
 
 
-def save_clip_metadata(output_path, clip, hook_data, modo):
-    """Grava o .json ao lado do corte (título, texto real, tempos). Nunca derruba a geração do corte."""
+def save_clip_metadata(output_path, clip, hook_data, modo, extra=None):
+    """Grava o .json ao lado do corte (título, texto real, tempos). Nunca derruba a geração do corte.
+
+    `extra`: campos a mais (o modo áudio original guarda a legenda e o estado da edição, para o menu Editar)."""
     try:
         meta = {
             "titulo_gancho": (hook_data or {}).get("titulo_gancho", ""),
@@ -2824,10 +2826,43 @@ def save_clip_metadata(output_path, clip, hook_data, modo):
             "clip_duration": clip.get("duration"),
             "timestamp": datetime.now().isoformat(),
         }
+        if extra:
+            meta.update(extra)
         Path(output_path).with_suffix(".json").write_text(
             json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception as e:
         print(f"   ⚠️  Não foi possível salvar o .json do corte: {e}")
+
+
+def guardar_bruto_original(segment_path, output_path, clip, segments):
+    """Modo áudio original: guarda o pré-corte (sem layout, legenda nem título) em _brutos/ para o menu Editar.
+
+    O corte final continua como sempre; o bruto só serve de ponto de partida quando o QA/usuário edita (layout,
+    linha do tempo, legenda, título...). Devolve os campos extras do .json, ou None se não deu para guardar.
+    """
+    try:
+        raw_dir = OUTPUT_DIR / BRUTOS_DIR_NAME
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        destino = raw_dir / Path(output_path).name
+        tmp = destino.with_name(destino.name + ".tmp")
+        shutil.copy2(str(segment_path), str(tmp))
+        os.replace(str(tmp), str(destino))
+    except OSError as e:
+        print(f"   ⚠️  Não foi possível guardar a versão bruta (o corte sai igual, mas sem o menu Editar): {e}")
+        return None
+    extra = {
+        "legenda_segmentos": relative_segments(segments, clip['start'], clip['end']),
+        "streamer": STREAMER_NOME,
+        "fonte_resolucao": FONTE_RESOLUCAO,
+        "duracao_final_s": round(clip['duration'], 2),
+        "edicao": {"estado": "bruto"},                 # nunca editado: o botão diz "Editar"
+    }
+    if segments:
+        texto, _, _ = real_text_for_range(segments, clip['start'], clip['end'])
+        if texto:
+            extra["transcricao"] = texto                # a fala real do intervalo (a janela do modo original é aproximada)
+    print("   🗂️  Versão bruta guardada: dá para editar este corte (Cortes prontos > Editar)")
+    return extra
 
 
 def cut_and_export_vertical(video_path, clip, segments, output_path, clip_num, audio_mode="original", webcam_pos=None, groq_api_key=None):
@@ -2922,22 +2957,26 @@ def cut_and_export_vertical(video_path, clip, segments, output_path, clip_num, a
         speed_ratio=speed_ratio
     )
 
-    if use_temp_segment and temp_segment_path.exists():
-        try:
-            temp_segment_path.unlink()
-        except:
-            pass
-
+    ok = success
     if not success:
         print(f"   ❌ Falha no layout ClipFlow, tentando fallback simplificado...")
         ok = cut_simple_vertical(video_path, clip, segments, ass_path, output_path, clip_num, audio_mode, tts_audio_path, final_duration)
-        if ok:
-            save_clip_metadata(output_path, clip, hook_data, audio_mode)
-        return ok
 
-    save_clip_metadata(output_path, clip, hook_data, audio_mode)
-    print(f"✅ Corte salvo: {output_path}")
-    return True
+    extra = None
+    if ok and use_temp_segment and audio_mode == "original" and temp_segment_path.exists():
+        extra = guardar_bruto_original(temp_segment_path, output_path, clip, segments)   # com narração IA a voz é outra: não edita
+
+    if use_temp_segment and temp_segment_path.exists():
+        try:
+            temp_segment_path.unlink()
+        except OSError:
+            pass
+
+    if ok:
+        save_clip_metadata(output_path, clip, hook_data, audio_mode, extra)
+        if success:
+            print(f"✅ Corte salvo: {output_path}")
+    return ok
 
 
 def cut_simple_vertical(video_path, clip, segments, ass_path, output_path, clip_num, audio_mode="original", tts_audio_path=None, tts_duration=None):

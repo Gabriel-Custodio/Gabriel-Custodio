@@ -258,10 +258,10 @@ function montarCorte(c) {
     // O botão aparece em todos os cortes; sem o bruto guardado não há de onde editar, e a tela diz o porquê.
     if (c.editavel === undefined) {
       alert("O servidor da interface está desatualizado. Feche a janela preta do interface.bat e abra o interface.bat de novo.");
-    } else if (c.modo && c.modo !== "gameplay") {
-      alert("Só os cortes do modo Gameplay / Streamer podem ser editados.");
+    } else if (c.modo === "ia") {
+      alert("Cortes do modo Narração por IA não podem ser editados: a voz é gerada junto com o corte.\n\nGere o corte no modo Áudio original ou Gameplay / Streamer para poder editá-lo.");
     } else {
-      alert("Este corte não tem a versão bruta guardada (foi gerado antes do menu Editar, ou com CORTES_GAMEPLAY_BRUTO=0).\n\nGere o corte de novo, no modo Gameplay / Streamer, para poder editá-lo.");
+      alert("Este corte não tem a versão bruta guardada (foi gerado antes do menu Editar, ou com CORTES_GAMEPLAY_BRUTO=0).\n\nGere o corte de novo, no modo Áudio original ou Gameplay / Streamer, para poder editá-lo.");
     }
   });
 
