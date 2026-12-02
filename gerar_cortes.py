@@ -2289,8 +2289,11 @@ def analyze_gameplay_video(segments, video_duration, api_key, num_clips, want_lo
     return clips, scored
 
 
-def _gravar_longo(video_path, escolhidos, resumo, segments, alvo_s, url=None, video_id=None, streamer=None, extra=None):
-    """Monta o bruto do vídeo longo com os `escolhidos` e grava o .json ao lado. Devolve o caminho do .json ou None."""
+def _gravar_longo(video_path, escolhidos, resumo, segments, alvo_s, url=None, video_id=None, streamer=None, extra=None, extra_fn=None):
+    """Monta o bruto do vídeo longo com os `escolhidos` e grava o .json ao lado. Devolve o caminho do .json ou None.
+
+    `extra_fn(montado)` -> campos a mais do .json que dependem do vídeo já montado (o vídeo recriado calcula a legenda da
+    narração com os tempos reais de cada cena)."""
     import longos
     nome = longos.nome_do_video()
     pasta = Path(longos.PASTA)
@@ -2299,6 +2302,8 @@ def _gravar_longo(video_path, escolhidos, resumo, segments, alvo_s, url=None, vi
                                   get_video_duration, log=print)
     if not montado:
         return None
+    if extra_fn:
+        extra = {**(extra or {}), **extra_fn(montado)}
     meta = longos.metadados(montado["momentos"], segments, montado["duracao_s"], alvo_s, resumo, url=url,
                             video_id=video_id, streamer=streamer, fonte_resolucao=FONTE_RESOLUCAO, extra=extra)
     json_path = pasta / (Path(nome).stem + ".json")
@@ -2494,6 +2499,219 @@ def build_long_from_live(canal_ref, alvo_min, horas=None):
     except Exception as erro:                                       # noqa: BLE001
         print(f"❌ Vídeo longo da live: erro inesperado: {erro}")
         return None
+
+
+# ---------------------------------------------------------------- recriar vídeo (só canais AUTORIZADOS)
+RECRIAR_OPCOES_FINAIS = {"legenda": True, "resumo": False, "cta": True, "capitulos": True, "espelhar": True}   # a renderização automática
+MARCA_VERIFICACAO = "FC_VERIFICACAO="        # linha que o servidor lê na saída de --verificar-video
+
+
+def registro_de_canais():
+    """A lista de canais autorizados (canais_permitidos.json na pasta do projeto)."""
+    pasta_app = Path(__file__).resolve().parent / "app"
+    if str(pasta_app) not in sys.path:
+        sys.path.insert(0, str(pasta_app))
+    from canais import RegistroCanais
+    return RegistroCanais(Path(__file__).resolve().parent / "canais_permitidos.json")
+
+
+def verificar_video_autorizado(url):
+    """(resultado, info): o vídeo é de um canal ATIVO na lista de autorizados? `resultado` traz permitido, motivo e, se não
+    estiver na lista, `sugerido` (o canal para adicionar). Qualquer dúvida (sem dados do vídeo) = NÃO permitido."""
+    info = fetch_video_info(clean_youtube_url(url))
+    if not info:
+        return ({"permitido": False, "motivo": "Não consegui ler os dados do vídeo (link inválido, vídeo privado, apagado ou com "
+                 "restrição de idade), então não dá para conferir o canal."}, {})
+    resultado = registro_de_canais().verificar_video(info)
+    resultado["titulo"] = str(info.get("title") or "")[:150]
+    try:
+        resultado["duracao_s"] = float(info.get("duration")) if info.get("duration") else None
+    except (TypeError, ValueError):
+        resultado["duracao_s"] = None
+    return resultado, info
+
+
+def _chat_visao(api_key):
+    def chat(mensagens):
+        return groq_chat_with_fallback(mensagens, api_key, get_vision_models_to_try, max_tokens=1500, temperature=0.2, timeout=90)
+    return chat
+
+
+def descrever_cenas(video_path, cenas, api_key):
+    """A IA assiste cada cena e diz o que acontece (`descricao`). Cena que não deu para assistir fica sem descrição."""
+    import visao
+    chat = _chat_visao(api_key)
+    for i, cena in enumerate(cenas, 1):
+        print(f"   👁️  Assistindo a cena {i}/{len(cenas)} ({cena['start'] / 60:.1f}min, {cena['duration']:.0f}s)...")
+        resultado = visao.descrever(video_path, cena['start'], cena['end'], cena.get('fala', ''), ffmpeg=FFMPEG, chat=chat,
+                                    pasta=TEMP_DIR / "recriar_visao", executar=lambda cmd: run_cmd(cmd, timeout=60)[0],
+                                    contexto=cena.get('capitulo') or "")
+        cena['descricao'] = (resultado or {}).get('descricao', '')
+        if not cena['descricao']:
+            print("      ⚠️  Não consegui descrever as imagens desta cena: a narração usa só a fala dela.")
+
+
+def falar_cena(texto, destino):
+    """edge-tts: (ok, duração, eventos)."""
+    return asyncio.run(generate_tts_audio(censor_profanity(texto), destino))
+
+
+def narrar_cenas(cenas, textos):
+    """Fala o texto de cada cena e encaixa a voz no tempo dela (ver recriar.ajustar). Devolve as cenas que ganharam voz.
+
+    Cada cena recebe `narracao` {arquivo, texto, estica, tempo_audio} e `_palavras` (a voz palavra por palavra). Cena sem
+    texto ou sem voz fica de fora (o vídeo recriado nunca mistura cena com o som original e cena narrada).
+    """
+    import recriar
+    narradas = []
+    for cena in cenas:
+        texto = textos.get(cena['n'])
+        if not texto:
+            print(f"   ⚠️  Cena {cena['n']} sem narração: fora do vídeo recriado.")
+            continue
+        destino = TEMP_DIR / f"recriar_voz_{cena['n']:03d}.mp3"
+        ok, voz, eventos = falar_cena(texto, destino)
+        if not ok or not voz:
+            print(f"   ⚠️  Não consegui gerar a voz da cena {cena['n']}: fora do vídeo recriado.")
+            continue
+        ajuste = recriar.ajustar(cena['duration'], voz)
+        if ajuste['cortar']:                                    # nem esticando a cena e acelerando a voz cabe: encurta o texto
+            curto = recriar.encurtar(texto, recriar.fracao_que_cabe(cena['duration'], voz))
+            ok2, voz2, eventos2 = falar_cena(curto, destino)
+            if ok2 and voz2:
+                texto, voz, eventos = curto, voz2, eventos2
+                ajuste = recriar.ajustar(cena['duration'], voz)
+                print(f"   ✂️  Cena {cena['n']}: texto encurtado para caber no tempo ({voz:.1f}s de voz em {cena['duration']:.0f}s).")
+        cena['narracao'] = {"arquivo": destino, "texto": texto, "estica": ajuste['estica'], "tempo_audio": ajuste['tempo_audio']}
+        cena['_palavras'] = recriar.palavras_com_tempo(texto, eventos, voz)
+        narradas.append(cena)
+    return narradas
+
+
+def recriar_video(url, minutos):
+    """--recriar LINK --video-longo MIN: recria o vídeo de um canal AUTORIZADO com a narração da IA (sai em videos_longos/).
+
+    Devolve True se o vídeo foi gerado. Nunca mistura conteúdo sem autorização: confere a lista ANTES de baixar qualquer coisa.
+    """
+    try:
+        import longos
+        import recriar
+        import visao
+        print("=" * 60)
+        print(f"🎬 RECRIAR VÍDEO (narração da IA, horizontal 1920x1080, alvo {minutos} min)")
+        print("=" * 60)
+        print("🔐 Conferindo se o canal deste vídeo está na lista de canais autorizados...")
+        verificacao, info = verificar_video_autorizado(url)
+        if not verificacao.get("permitido"):
+            print(f"⛔ BLOQUEADO: {verificacao.get('motivo')}")
+            print("   Adicione o canal à lista (aba Recriar vídeo > Canais autorizados) só se quem é dono do canal permite cortar "
+                  "e postar o conteúdo em outra plataforma.")
+            return False
+        canal_info = verificacao.get("canal_info") or {}
+        print(f"   ✅ {verificacao.get('motivo')} ({canal_info.get('id')})")
+        load_env_file()
+        groq_api_key = get_groq_key()
+        if not groq_api_key:
+            print("❌ Recriar o vídeo precisa da GROQ_API_KEY no .env (a IA assiste e escreve a narração).")
+            return False
+        ensure_dirs()
+        url_limpa = clean_youtube_url(url)
+        global STREAMER_NOME
+        STREAMER_NOME = resolve_streamer_name(info) or clean_streamer_name(canal_info.get("nome"))
+        print(f"🎙️  Streamer: {STREAMER_NOME or 'não identificado'}")
+
+        video_path, subtitle_path = download_video(url, hashlib.md5(url.encode()).hexdigest()[:12])
+        if not video_path:
+            return False
+        duracao = get_video_duration(video_path)
+        if duracao <= 90:
+            print(f"❌ O vídeo tem só {duracao:.0f}s: precisa de mais de 90s para recriar.")
+            return False
+        print(f"📹 Duração do vídeo: {duracao / 60:.1f} min")
+        segments, fonte_legenda, _ = load_subtitles_with_fallback(subtitle_path, video_path, TEMP_DIR, groq_api_key)
+        if not segments:
+            print("❌ Sem transcrição do vídeo (legendas ou áudio): não dá para recriar.")
+            return False
+
+        print("\n🤖 Escolhendo a história do vídeo (mesmos passos do vídeo longo)...")
+        pool = build_gameplay_candidates(segments, duracao)
+        print(f"   🧩 {len(pool)} trechos candidatos com fala suficiente")
+        scored = score_bands(pool, duracao, groq_api_key, per_band=LONGO_CANDIDATOS_POR_FAIXA, limit=LONGO_CANDIDATOS_POR_FAIXA)
+        if scored:
+            scored = assistir_candidatos(video_path, scored, groq_api_key, visao.MAX_LONGO)
+        if not scored:
+            print("❌ A IA não achou momentos bons neste vídeo.")
+            return False
+        escolhidos, resumo = _escolher_longo(scored, minutos, curar=True, streamer=STREAMER_NOME)
+        if escolhidos is None:
+            return False
+        for n, cena in enumerate(escolhidos, 1):
+            cena['n'] = n
+            cena['fala'] = real_text_for_range(segments, cena['start'], cena['end'])[0]
+
+        print("\n👁️  A IA vai ASSISTIR cada cena para narrar o que acontece...")
+        descrever_cenas(video_path, escolhidos, groq_api_key)
+
+        historia = resumo.get("historia") or {}
+        titulo = historia.get("titulo") or ""
+        print("\n✍️  Escrevendo a narração (com as palavras da IA, no tempo de cada cena)...")
+        pedido = recriar.montar_prompt(
+            [{"n": c['n'], "duracao": c['duration'], "capitulo": c.get('capitulo'), "descricao": c.get('descricao'),
+              "fala": c.get('fala')} for c in escolhidos], historia.get("tema") or "", STREAMER_NOME, titulo)
+        resposta = groq_chat_with_fallback([{"role": "user", "content": pedido}], groq_api_key, get_text_models_to_try,
+                                           max_tokens=4000, temperature=0.5)
+        textos = recriar.interpretar(extract_json(resposta), [
+            {"n": c['n'], "duracao": c['duration'], "capitulo": c.get('capitulo')} for c in escolhidos])
+        if not textos:
+            print("❌ A IA não escreveu a narração (sem resposta útil). Tente de novo em instantes.")
+            return False
+
+        print("\n🔊 Gerando a voz e encaixando no tempo de cada cena...")
+        narradas = narrar_cenas(escolhidos, textos)
+        if len(narradas) < 2:
+            print("❌ Menos de 2 cenas ficaram com voz: não dá para montar o vídeo recriado.")
+            return False
+
+        def extras(montado):
+            por_inicio = {round(c['start'], 3): c for c in narradas}
+            legenda, falas = [], []
+            for momento in montado["momentos"]:
+                cena = por_inicio.get(round(momento["inicio_video"], 3))
+                if not cena:
+                    continue
+                legenda += recriar.segmentos_da_narracao(cena['_palavras'], momento["inicio"], cena['narracao']['tempo_audio'])
+                falas.append(cena['narracao']['texto'])
+            dados = {"legenda_segmentos": legenda, "transcricao": " ".join(falas),
+                     "transcricao_fonte": "narração escrita pela IA (vídeo recriado)",
+                     "recriado": {"url": url_limpa, "canal": canal_info.get("id"), "nome_canal": canal_info.get("nome"),
+                                  "streamer": STREAMER_NOME, "tema": historia.get("tema") or None, "voz": TTS_VOICE,
+                                  "espelhado": True, "autorizacao": "canal ativo na lista de autorizados",
+                                  "verificado_em": datetime.now().isoformat(timespec="seconds")}}
+            if titulo:
+                dados["titulo"] = titulo
+            return dados
+
+        json_path = _gravar_longo(video_path, narradas, resumo, segments, minutos * 60, url=url_limpa,
+                                  video_id=video_key_from_url(url_limpa), streamer=STREAMER_NOME, extra_fn=extras)
+        if not json_path:
+            return False
+
+        nome = json_path.with_suffix(".mp4").name
+        print("\n🎞️  Renderizando a versão final (espelhada, com a legenda da narração e os capítulos)...")
+        try:
+            pasta_opcoes = Path(longos.PASTA) / EDICOES_DIR_NAME
+            pasta_opcoes.mkdir(parents=True, exist_ok=True)
+            (pasta_opcoes / f"{json_path.stem}.json").write_text(json.dumps(RECRIAR_OPCOES_FINAIS), encoding="utf-8")
+            if not render_edit_longo(nome):
+                print("⚠️  A versão final não foi renderizada: o vídeo bruto (sem espelho nem legenda) está em Vídeos longos; "
+                      "abra Editar > Renderizar de novo para tentar outra vez.")
+        except Exception as erro:                                    # noqa: BLE001 - o bruto já está salvo
+            print(f"⚠️  Erro ao renderizar a versão final ({erro}): o vídeo bruto está salvo em Vídeos longos.")
+        print(f"✅ Vídeo recriado: {Path(longos.PASTA) / nome}")
+        return True
+    except Exception as erro:                                       # noqa: BLE001
+        print(f"❌ Recriar vídeo: erro inesperado: {erro}")
+        return False
 
 
 def clip_file_title(clip, max_chars=50):
@@ -6675,6 +6893,10 @@ def main():
                         help="Com --segundo-link: nome do segundo streamer (padrão: nome do canal do segundo vídeo)")
     parser.add_argument("--longo-da-live", metavar="PLATAFORMA:CANAL", dest="longo_da_live",
                         help="Monta um vídeo longo (com --video-longo MIN) juntando os melhores cortes que o monitor de lives já fez desse canal")
+    parser.add_argument("--recriar", action="store_true",
+                        help="Recria o vídeo do link com a narração da IA (com --video-longo MIN). SÓ de canais ATIVOS na lista de autorizados")
+    parser.add_argument("--verificar-video", action="store_true", dest="verificar_video",
+                        help="Diz (em JSON) se o vídeo do link é de um canal autorizado; usado pela interface")
     parser.add_argument("--live-horas", type=int, metavar="H", dest="live_horas",
                         help="Com --longo-da-live: só os cortes detectados nas últimas H horas (padrão: todos)")
     parser.add_argument("--repetir", action="store_true",
@@ -6694,7 +6916,7 @@ def main():
         if not duracao_valida(args.video_longo):
             print(f"❌ --video-longo deve ser um número de minutos de {DURACAO_MIN_MIN} a {DURACAO_MAX_MIN}.")
             sys.exit(1)
-        if args.audio != "gameplay" and not args.longo_da_live:
+        if args.audio != "gameplay" and not args.longo_da_live and not args.recriar:
             print("⚠️  --video-longo só vale no modo gameplay: ignorado.")
             args.video_longo = None
     if args.segundo_link:
@@ -6717,6 +6939,28 @@ def main():
             print(f"❌ Layout salvo não encontrado ou inválido: {args.layout_salvo!r} (procurei em {LAYOUTS_DIR}{os.sep}).")
             sys.exit(1)
         print(f"🎨 Layout personalizado: {CUSTOM_LAYOUT.get('nome') or CUSTOM_LAYOUT['slug']}")
+
+    if args.verificar_video:
+        if not args.url:
+            print("❌ Informe o link do vídeo.")
+            sys.exit(1)
+        resultado, _ = verificar_video_autorizado(args.url)
+        print(MARCA_VERIFICACAO + json.dumps(resultado, ensure_ascii=False), flush=True)
+        sys.exit(0)
+
+    if args.recriar:
+        from longos import DURACAO_PADRAO_MIN
+        if not args.url or not re.match(r"^https?://\S+$", args.url, re.I):
+            print("❌ Informe o link do vídeo (começando com http:// ou https://).")
+            sys.exit(1)
+        if not resolve_ffmpeg():
+            print(f"❌ ffmpeg não encontrado em {FFMPEG} nem no PATH")
+            sys.exit(1)
+        ensure_dirs()
+        ok = recriar_video(args.url, args.video_longo or DURACAO_PADRAO_MIN)
+        if TEMP_DIR.exists():
+            shutil.rmtree(TEMP_DIR, ignore_errors=True)
+        sys.exit(0 if ok else 1)
 
     if args.longo_da_live:
         if args.video_longo is None:

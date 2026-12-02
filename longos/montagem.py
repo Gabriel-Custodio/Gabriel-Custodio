@@ -39,6 +39,31 @@ def comando_momento(ffmpeg, origem, inicio, duracao, saida):
             str(saida)]
 
 
+def comando_momento_narrado(ffmpeg, origem, inicio, duracao, audio, saida, estica=1.0, tempo_audio=1.0, atraso_s=0.25):
+    """Como `comando_momento`, mas SEM o som original: o áudio é a narração (`audio`).
+
+    A voz entra `atraso_s` depois do começo da cena e pode acelerar (`tempo_audio` >= 1); a cena pode ficar mais lenta
+    (`estica` >= 1, imagem esticada no tempo) para a voz caber. A cena dura `duracao * estica`; a voz que sobrar é cortada.
+    """
+    total = max(float(duracao) * max(float(estica), 1.0), 0.1)
+    video = (f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
+             f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2:black,setsar=1"
+             + (f",setpts={float(estica):.4f}*PTS" if estica > 1.0001 else "")
+             + f",fps={FPS},format=yuv420p")
+    fade = min(FADE_AUDIO_S, max(total / 4, 0.01))
+    atraso_ms = max(int(round(float(atraso_s) * 1000)), 0)
+    voz = ("aformat=channel_layouts=stereo"
+           + (f",atempo={float(tempo_audio):.4f}" if tempo_audio > 1.0001 else "")
+           + f",adelay={atraso_ms}|{atraso_ms},apad,aresample=48000,"
+           f"afade=t=in:st=0:d={fade:.3f},afade=t=out:st={max(total - fade, 0):.3f}:d={fade:.3f}")
+    return [str(ffmpeg), "-y", "-hide_banner", "-loglevel", "error",
+            "-ss", f"{inicio:.3f}", "-t", f"{duracao:.3f}", "-i", str(origem), "-i", str(audio),
+            "-filter_complex", f"[0:v]{video}[v];[1:a]{voz}[a]", "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
+            "-c:v", "libx264", "-preset", PRESET, "-crf", str(CRF), "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            str(saida)]
+
+
 def texto_da_lista(caminhos):
     """Conteúdo do arquivo de lista do concat do ffmpeg (aspas simples dos nomes são escapadas)."""
     linhas = []
@@ -91,7 +116,13 @@ def montar_bruto(origem, escolhidos, destino, pasta_temp, ffmpeg, executar, medi
         log(f"   ✂️  Momento {numero}/{total}: {inicio:.1f}s - {fim:.1f}s ({duracao:.1f}s)"
             + (f" de {Path(fonte).name}" if fonte else "")
             + (f" · fonte {cand.get('fonte_n')}" + (f" ({cand['streamer']})" if cand.get("streamer") else "") if video else ""))
-        ok, _, erro = executar(comando_momento(ffmpeg, fonte or video or origem, inicio, duracao, arquivo), timeout=TIMEOUT_MOMENTO_S)
+        narracao = cand.get("narracao") if not fonte and not video else None       # vídeo recriado: a voz no lugar do som original
+        if narracao:
+            comando = comando_momento_narrado(ffmpeg, origem, inicio, duracao, narracao["arquivo"], arquivo,
+                                              narracao.get("estica", 1.0), narracao.get("tempo_audio", 1.0), narracao.get("atraso", 0.25))
+        else:
+            comando = comando_momento(ffmpeg, fonte or video or origem, inicio, duracao, arquivo)
+        ok, _, erro = executar(comando, timeout=TIMEOUT_MOMENTO_S)
         if not ok or not arquivo.is_file() or arquivo.stat().st_size < 1024:
             log(f"   ⚠️  Momento {numero} pulado (falha ao cortar): {str(erro)[:200]}")
             _apagar(arquivo)
@@ -107,6 +138,9 @@ def montar_bruto(origem, escolhidos, destino, pasta_temp, ffmpeg, executar, medi
             "capitulo": cand.get("capitulo") or None, "gancho": cand.get("hook_title") or None, "cenas": cand.get("cenas"),
             "fonte_nota": cand.get("fonte"),
         })
+        if narracao:
+            momentos[-1].update({"narrado": True, "narracao": narracao.get("texto") or "", "estica": narracao.get("estica", 1.0),
+                                 "tempo_audio": narracao.get("tempo_audio", 1.0)})
         if fonte:                                                # corte de live: guarda de onde veio (e a legenda dele, tirada depois)
             momentos[-1].update({"arquivo": Path(fonte).name, "detectado_em": cand.get("detectado_em"),
                                  "segmentos": cand.get("segmentos") or []})

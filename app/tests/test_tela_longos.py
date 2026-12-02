@@ -11,7 +11,7 @@ from pathlib import Path
 
 ESTATICO = Path(__file__).resolve().parents[1] / "static"
 HTML = (ESTATICO / "index.html").read_text(encoding="utf-8")
-SCRIPTS = ["descricao.js", "app.js", "timeline-logica.js", "timeline.js", "editor.js", "lives.js", "longos.js"]
+SCRIPTS = ["descricao.js", "app.js", "timeline-logica.js", "timeline.js", "editor.js", "lives.js", "longos.js", "recriar.js"]
 
 
 def ids_do_html():
@@ -43,7 +43,7 @@ class TestTela(unittest.TestCase):
         self.assertIn('id="painel-longos"', HTML)
         self.assertIn('id="tpl-longo"', HTML)
         app = (ESTATICO / "app.js").read_text(encoding="utf-8")
-        self.assertIn('["gerar", "cortes", "longos", "lives"]', app)
+        self.assertIn('["gerar", "cortes", "longos", "recriar", "lives"]', app)
         for nome in ("aba-longos", "painel-longos"):
             self.assertIn(f'id="{nome}"', HTML)
 

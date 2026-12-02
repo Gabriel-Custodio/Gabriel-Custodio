@@ -25,6 +25,7 @@
     <button type="button" role="tab" id="aba-longos" aria-selected="false" aria-controls="painel-longos" tabindex="-1">
       Vídeos longos <span id="contador-longos" class="contador">0</span>
     </button>
+    <button type="button" role="tab" id="aba-recriar" aria-selected="false" aria-controls="painel-recriar" tabindex="-1">Recriar vídeo</button>
     <button type="button" role="tab" id="aba-lives" aria-selected="false" aria-controls="painel-lives" tabindex="-1">Monitor de lives</button>
   </nav>
 
@@ -131,14 +132,55 @@
       </section>
     </section>
 
+    <!-- ======================= RECRIAR VÍDEO ======================= -->
+    <section id="painel-recriar" role="tabpanel" aria-labelledby="aba-recriar" hidden>
+      <form id="rc-form" class="cartao" autocomplete="off" novalidate>
+        <h2>Recriar um vídeo com a narração da IA</h2>
+        <p class="ajuda">Cole o link de um vídeo de um canal da lista de <strong>canais autorizados</strong>. A IA <strong>assiste</strong> o vídeo e conta a mesma história com a <strong>própria narração</strong>, sincronizada com as cenas (o áudio original sai). O resultado vai para a aba <strong>Vídeos longos</strong>: horizontal, <strong>espelhado</strong>, com a legenda da narração. Vídeos de canais que não estão na lista são <strong>bloqueados</strong>.</p>
+
+        <div class="campo">
+          <label for="rc-url">Link do vídeo</label>
+          <input id="rc-url" type="text" inputmode="url" maxlength="2000" placeholder="https://www.youtube.com/watch?v=...  ou  https://www.twitch.tv/videos/...">
+        </div>
+
+        <div class="grade-campos">
+          <div class="campo">
+            <label for="rc-minutos">Duração do vídeo novo</label>
+            <select id="rc-minutos">
+              <option value="4">4 minutos</option><option value="5">5 minutos</option><option value="6">6 minutos</option>
+              <option value="7">7 minutos</option><option value="8" selected>8 minutos</option><option value="9">9 minutos</option>
+              <option value="10">10 minutos</option><option value="11">11 minutos</option><option value="12">12 minutos</option>
+            </select>
+          </div>
+          <div class="campo">
+            <label id="rc-canais-rotulo">Canais autorizados</label>
+            <button type="button" id="rc-canais-abrir" class="rc-caixa" aria-haspopup="dialog" aria-labelledby="rc-canais-rotulo rc-canais-resumo">
+              <strong id="rc-canais-resumo">Carregando a lista…</strong>
+              <span id="rc-canais-nomes"></span>
+              <span class="rc-caixa-dica">Clique para adicionar ou remover canais</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="acoes-form">
+          <button type="button" class="btn" id="rc-verificar">Verificar link</button>
+          <button type="submit" class="btn primario" id="rc-iniciar" disabled>Recriar vídeo</button>
+          <span id="rc-status" class="selo" role="status" hidden></span>
+        </div>
+        <p id="rc-msg" class="ajuda" role="status" hidden></p>
+        <p id="rc-adicionar" hidden><button type="button" class="btn" id="rc-adicionar-btn">Adicionar o canal à lista…</button></p>
+        <p id="rc-erro" class="erro" role="alert" hidden></p>
+      </form>
+    </section>
+
     <!-- ======================= MONITOR DE LIVES ======================= -->
     <section id="painel-lives" role="tabpanel" aria-labelledby="aba-lives" hidden>
       <form id="cn-form" class="cartao" autocomplete="off" novalidate>
         <h2 id="cn-titulo-form">Monitor de lives</h2>
-        <p class="ajuda">Coloque aqui o <strong>link dos canais</strong> (Twitch ou YouTube), no máximo <strong>2</strong>. O monitor só assiste a canais desta lista, e só deve entrar nela quem <strong>permite cortar a live e postar os cortes em outra plataforma</strong>. O canal fica na lista até você suspender ou apagar.</p>
+        <p class="ajuda">Coloque aqui o <strong>link dos canais</strong> (Twitch ou YouTube), no máximo <strong>20</strong> (o monitor assiste a <strong>2 lives ao mesmo tempo</strong>). A mesma lista vale para a aba <strong>Recriar vídeo</strong>. O monitor só assiste a canais desta lista, e só deve entrar nela quem <strong>permite cortar a live e postar os cortes em outra plataforma</strong>. O canal fica na lista até você suspender ou apagar.</p>
         <div class="campo">
-          <label for="cn-canal">Link dos canais (máximo 2)</label>
-          <input id="cn-canal" type="text" inputmode="url" maxlength="300" placeholder="https://www.twitch.tv/nome_do_canal  ou  https://www.youtube.com/@nome_do_canal  (para dois canais, separe os links com espaço)">
+          <label for="cn-canal">Link dos canais (máximo 20)</label>
+          <input id="cn-canal" type="text" inputmode="url" maxlength="300" placeholder="https://www.twitch.tv/nome_do_canal  ou  https://www.youtube.com/@nome_do_canal  (para vários canais, separe os links com espaço)">
         </div>
         <details class="avancado" id="cn-mais">
           <summary>Mais opções (nome, layout, observações: valem quando você adiciona um canal por vez)</summary>
@@ -166,7 +208,7 @@
       </form>
 
       <div class="cartao">
-        <h2>Canais monitorados <span id="cn-contagem" class="contador">0 de 2</span></h2>
+        <h2>Canais monitorados <span id="cn-contagem" class="contador">0 de 20</span></h2>
         <p id="cn-vazio" class="vazio" hidden>Nenhum canal na lista ainda. Sem canais, o monitor não assiste a nada.</p>
         <ul id="cn-lista" class="cn-lista"></ul>
       </div>
@@ -295,6 +337,41 @@
     </article>
   </template>
 
+
+  <!-- ======================= CANAIS AUTORIZADOS (pop-up) ======================= -->
+  <dialog id="dlg-canais" class="dlg dlg-pequeno" aria-labelledby="dc-titulo">
+    <div class="dlg-topo">
+      <h2 id="dc-titulo">Canais autorizados <span id="dc-contagem" class="contador">0 de 20</span></h2>
+      <button type="button" id="dc-fechar-x" class="btn" aria-label="Fechar">✕</button>
+    </div>
+    <p class="ajuda">Só deve entrar aqui quem <strong>permite cortar e postar o conteúdo em outra plataforma</strong>: quem adiciona responde por isso. A mesma lista vale para o <strong>Monitor de lives</strong> e para <strong>Recriar vídeo</strong>.</p>
+    <p id="dc-vazio" class="vazio" hidden>Nenhum canal na lista ainda. Sem canais, nenhum vídeo é recriado.</p>
+    <ul id="dc-lista" class="cn-lista"></ul>
+
+    <form id="dc-form" class="dlg-bloco" autocomplete="off" novalidate>
+      <h3>Adicionar canal</h3>
+      <div class="campo">
+        <label for="dc-canal">Link do canal (ou só o nome)</label>
+        <input id="dc-canal" type="text" inputmode="url" maxlength="300" placeholder="https://www.twitch.tv/nome_do_canal  ou  https://www.youtube.com/@nome_do_canal">
+      </div>
+      <div class="grade-campos">
+        <div class="campo">
+          <label for="dc-plataforma">Plataforma (só se digitar o nome)</label>
+          <select id="dc-plataforma"><option value="">Pelo link</option><option value="twitch">Twitch</option><option value="youtube">YouTube</option></select>
+        </div>
+        <div class="campo">
+          <label for="dc-nome">Nome do streamer (opcional)</label>
+          <input id="dc-nome" type="text" maxlength="60" placeholder="Em branco: usa o nome do canal">
+        </div>
+      </div>
+      <div class="acoes-form">
+        <button type="submit" class="btn primario" id="dc-adicionar">Adicionar</button>
+        <span id="dc-estado" class="selo" role="status" hidden></span>
+      </div>
+      <p id="dc-erro" class="erro" role="alert" hidden></p>
+    </form>
+    <div class="acoes-form"><button type="button" id="dc-fechar" class="btn">Fechar</button></div>
+  </dialog>
 
   <!-- ======================= EDITAR CORTE ======================= -->
   <dialog id="dlg-editar" class="dlg" aria-labelledby="dlg-titulo">
@@ -471,5 +548,6 @@
   <script src="/static/editor.js"></script>
   <script src="/static/lives.js"></script>
   <script src="/static/longos.js"></script>
+  <script src="/static/recriar.js"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 /* Aba "Monitor de lives": a lista de canais (Twitch e YouTube) que o monitor pode assistir, adicionados pelo link do canal.
    Usa $, api, post, selo de app.js. Todo texto vindo do servidor entra na página com textContent. */
 
-const CN = { canais: [], layouts: [], editando: null, maximo: 2, lives: {}, maxLives: 2, logs: {} };
+const CN = { canais: [], layouts: [], editando: null, maximo: 20, lives: {}, maxLives: 2, logs: {} };
 const cnCheia = () => CN.canais.length >= CN.maximo;
 
 function cnErro(msg) { $("cn-erro").textContent = msg || ""; $("cn-erro").hidden = !msg; }

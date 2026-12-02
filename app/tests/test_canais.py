@@ -184,19 +184,20 @@ class TestRegistro(unittest.TestCase):
         self.assertEqual([c["canal"] for c in self.reg.listar()], ["zeta_canal", "alfa_canal"])    # ativos primeiro
 
 
-class TestLimiteDeDoisCanais(unittest.TestCase):
-    def test_o_limite_padrao_e_2(self):
-        self.assertEqual(canais.MAX_CANAIS, 2)
+class TestLimiteDeCanais(unittest.TestCase):
+    def test_o_limite_padrao_e_20(self):
+        self.assertEqual(canais.MAX_CANAIS, 20)
         with tempfile.TemporaryDirectory() as d:
             reg = canais.RegistroCanais(Path(d) / "c.json")
-            reg.salvar({"canal": "https://www.twitch.tv/um_canal"})
-            reg.salvar({"canal": "https://www.youtube.com/@outro"})
-            with self.assertRaises(ValueError):
-                reg.salvar({"canal": "https://www.twitch.tv/terceiro"})
-            reg.apagar("twitch:um_canal")                                                  # apagando um, cabe de novo
-            reg.salvar({"canal": "https://www.twitch.tv/terceiro"})
-            reg.salvar({"canal": "https://www.twitch.tv/terceiro", "nome": "Editado"})     # editar não conta como novo
-            self.assertEqual(len(reg.listar()), 2)
+            for i in range(canais.MAX_CANAIS):
+                reg.salvar({"canal": f"https://www.twitch.tv/canal_{i:02d}"})
+            with self.assertRaises(ValueError) as e:
+                reg.salvar({"canal": "https://www.twitch.tv/vigesimo_primeiro"})
+            self.assertIn("no máximo 20 canais", str(e.exception))
+            reg.apagar("twitch:canal_00")                                                  # apagando um, cabe de novo
+            reg.salvar({"canal": "https://www.twitch.tv/vigesimo_primeiro"})
+            reg.salvar({"canal": "https://www.twitch.tv/vigesimo_primeiro", "nome": "Editado"})   # editar não conta como novo
+            self.assertEqual(len(reg.listar()), 20)
 
 
 class TestRotasDeCanais(Base):
@@ -230,14 +231,14 @@ class TestRotasDeCanais(Base):
         self.assertEqual(self.json("POST", "/api/canais/verificar", {})[1]["permitido"], False)
         self.assertFalse((self.raiz / "canais_permitidos.json").exists())
 
-    def test_terceiro_canal_e_recusado(self):
-        self.assertEqual(self.json("GET", "/api/canais")[1]["maximo"], 2)
-        self.assertEqual(self.json("POST", "/api/canais", {"canal": "https://www.twitch.tv/um_canal"})[0], 201)
-        self.assertEqual(self.json("POST", "/api/canais", {"canal": "https://www.youtube.com/@outro"})[0], 201)
-        status, r = self.json("POST", "/api/canais", {"canal": "https://www.twitch.tv/terceiro"})
+    def test_canal_alem_do_limite_e_recusado(self):
+        self.assertEqual(self.json("GET", "/api/canais")[1]["maximo"], 20)
+        for i in range(20):
+            self.assertEqual(self.json("POST", "/api/canais", {"canal": f"https://www.twitch.tv/canal_{i:02d}"})[0], 201)
+        status, r = self.json("POST", "/api/canais", {"canal": "https://www.twitch.tv/vigesimo_primeiro"})
         self.assertEqual(status, 400)
-        self.assertIn("no máximo 2 canais", r["erro"])
-        self.assertEqual(self.json("POST", "/api/canais", {"canal": "https://www.twitch.tv/um_canal", "nome": "Novo nome"})[0], 201)
+        self.assertIn("no máximo 20 canais", r["erro"])
+        self.assertEqual(self.json("POST", "/api/canais", {"canal": "https://www.twitch.tv/canal_00", "nome": "Novo nome"})[0], 201)
 
     def test_layout_existente_e_aceito(self):
         layout = {"nome": "Alan Zoka", "cam": {"x": 0.76, "y": 0.35, "w": 0.22, "h": 0.2},

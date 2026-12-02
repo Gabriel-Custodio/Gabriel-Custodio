@@ -30,7 +30,7 @@ function formatarTempo(segundos) {
 }
 
 // ------------------------------------------------------------- abas
-const ABAS = ["gerar", "cortes", "longos", "lives"];
+const ABAS = ["gerar", "cortes", "longos", "recriar", "lives"];
 function mostrarAba(nome) {
   for (const a of ABAS) {
     const ativa = a === nome;
@@ -40,6 +40,7 @@ function mostrarAba(nome) {
   }
   if (nome === "cortes") carregarCortes();
   if (nome === "longos" && typeof carregarLongos === "function") carregarLongos();
+  if (nome === "recriar" && typeof carregarRecriar === "function") carregarRecriar();
   if (nome === "lives" && typeof carregarCanais === "function") carregarCanais();
 }
 for (const a of ABAS) $(`aba-${a}`).addEventListener("click", () => mostrarAba(a));
@@ -334,7 +335,7 @@ $("btn-pasta").addEventListener("click", async () => {
   try {
     const estado = await api("/api/estado");
     mostrarPrerequisitos(estado.prerequisitos);
-    $("aviso-versao").hidden = Array.isArray(estado.recursos) && estado.recursos.includes("edicao") && estado.recursos.includes("linha_do_tempo") && estado.recursos.includes("canais") && estado.recursos.includes("monitor_lives") && estado.recursos.includes("titulo_editavel") && estado.recursos.includes("video_longo") && estado.recursos.includes("videos_longos") && estado.recursos.includes("segundo_link") && estado.recursos.includes("descricao") && estado.recursos.includes("reedicao");
+    $("aviso-versao").hidden = Array.isArray(estado.recursos) && estado.recursos.includes("edicao") && estado.recursos.includes("linha_do_tempo") && estado.recursos.includes("canais") && estado.recursos.includes("monitor_lives") && estado.recursos.includes("titulo_editavel") && estado.recursos.includes("video_longo") && estado.recursos.includes("videos_longos") && estado.recursos.includes("segundo_link") && estado.recursos.includes("descricao") && estado.recursos.includes("reedicao") && estado.recursos.includes("recriar");
     atualizarEstadoJob(estado.job);
     if (estado.job && estado.job.estado === "rodando") iniciarConsulta();
     else if (estado.job) consultarLog();

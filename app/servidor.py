@@ -46,7 +46,7 @@ PORTA_PADRAO = 8765
 MODOS = {"ia": "Narração por IA", "gameplay": "Gameplay / Streamer", "original": "Áudio original"}
 LAYOUTS = {"cam", "fit", "clipflow"}
 FUNDOS = {"blur", "black"}
-RECURSOS = ["edicao", "linha_do_tempo", "canais", "monitor_lives", "titulo_editavel", "video_longo", "videos_longos", "segundo_link", "descricao", "reedicao"]      # o que este servidor sabe fazer; a página confere (servidor antigo + página nova = aviso)
+RECURSOS = ["edicao", "linha_do_tempo", "canais", "monitor_lives", "titulo_editavel", "video_longo", "videos_longos", "segundo_link", "descricao", "reedicao", "recriar"]      # o que este servidor sabe fazer; a página confere (servidor antigo + página nova = aviso)
 RE_SLUG = re.compile(r"^[a-z0-9_-]{1,40}$")
 CAM_ALTURA_MIN, CAM_ALTURA_MAX, CAM_ALTURA_PADRAO = 300, 1100, 600
 ORDENS = ("cam_primeiro", "game_primeiro")
@@ -694,6 +694,56 @@ class Estado:
         params = {"modo": "longo_live", "url": canal.get("url_live") or canal["canal"], "video_longo": minutos}
         return self._lancar(comando, {}, params, f"▶ Montando o vídeo longo ({minutos} min) com os cortes de {canal.get('nome') or canal['canal']}")
 
+    def verificar_video_recriar(self, url):
+        """Confere (rodando `gerar_cortes.py --verificar-video`) se o vídeo é de um canal ATIVO na lista de autorizados.
+
+        Devolve o dict de `RegistroCanais.verificar_video` (permitido, motivo, canal, sugerido...). Levanta ValueError.
+        A conferência que vale é a do próprio gerar_cortes.py ao recriar; esta serve para a tela avisar antes.
+        """
+        url = self._url_de_video(url)
+        if not (self.raiz / "gerar_cortes.py").is_file():
+            raise ValueError("gerar_cortes.py não encontrado na pasta do projeto.")
+        try:
+            r = subprocess.run([self.python, "-u", str(self.raiz / "gerar_cortes.py"), url, "--verificar-video"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, cwd=str(self.raiz),
+                               stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            raise ValueError("A conferência do vídeo demorou demais. Tente de novo.")
+        except OSError as e:
+            raise ValueError(f"Não foi possível conferir o vídeo: {e}")
+        for linha in reversed((r.stdout or "").splitlines()):
+            if linha.startswith("FC_VERIFICACAO="):
+                try:
+                    dados = json.loads(linha[len("FC_VERIFICACAO="):])
+                except ValueError:
+                    break
+                if isinstance(dados, dict):
+                    return dados
+        raise ValueError("Não consegui conferir o vídeo (veja se o link está certo e se o yt-dlp está instalado).")
+
+    @staticmethod
+    def _url_de_video(url):
+        url = re.sub(r"^(?:https?://)+(?=https?://)", "", str(url or "").strip(), flags=re.IGNORECASE)
+        if not RE_URL.match(url) or len(url) > 2000 or url.startswith("-"):
+            raise ValueError("Cole um link que comece com http:// ou https://")
+        return url
+
+    def iniciar_recriar(self, dados):
+        """Recria o vídeo do link com a narração da IA. Levanta ValueError; devolve (job, erro).
+
+        A trava de autorização é do gerar_cortes.py (--recriar confere a lista antes de baixar qualquer coisa); a tela já
+        avisou antes pelo botão Verificar.
+        """
+        url = self._url_de_video(dados.get("url"))
+        minutos = dados.get("minutos")
+        if isinstance(minutos, bool) or not isinstance(minutos, int) or not LONGO_MIN_MIN <= minutos <= LONGO_MAX_MIN:
+            raise ValueError(f"O vídeo deve ter de {LONGO_MIN_MIN} a {LONGO_MAX_MIN} minutos.")
+        if not (self.raiz / "gerar_cortes.py").is_file():
+            raise ValueError("gerar_cortes.py não encontrado na pasta do projeto.")
+        comando = [self.python, "-u", str(self.raiz / "gerar_cortes.py"), url, "--recriar", "--video-longo", str(minutos)]
+        params = {"modo": "recriar", "url": url, "video_longo": minutos}
+        return self._lancar(comando, {}, params, f"▶ Recriando o vídeo ({minutos} min) com a narração da IA | {url}")
+
     def caminho_ffmpeg(self):
         """ffmpeg para o que o servidor mesmo precisa fazer (a onda do áudio): bin/ffmpeg.exe ou o do PATH; None se não houver."""
         local = self.raiz / "bin" / "ffmpeg.exe"
@@ -1219,6 +1269,19 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._json({"live": self.estado.lives.iniciar(dados.get("id"))}, 201)
             except ValueError as e:
                 return self._erro(409, str(e))
+        if caminho == "/api/recriar/verificar":
+            try:
+                return self._json(self.estado.verificar_video_recriar(dados.get("url")))
+            except ValueError as e:
+                return self._erro(400, str(e))
+        if caminho == "/api/recriar":
+            try:
+                job, erro = self.estado.iniciar_recriar(dados)
+            except ValueError as e:
+                return self._erro(400, str(e))
+            if erro:
+                return self._erro(409, erro)
+            return self._json({"job": job.publico()}, 201)
         if caminho == "/api/lives/longo":
             try:
                 job, erro = self.estado.iniciar_longo_da_live(dados)

@@ -278,3 +278,12 @@ input[type="text"], input[type="number"], input[type="date"], select {
 .desc-corpo .acoes-form .btn { padding: 5px 10px; font-size: 13px; }
 .desc-sugestoes { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .desc-sugestoes .btn { width: 100%; text-align: left; white-space: normal; font-size: 13px; line-height: 1.35; }
+
+/* ---- Recriar vídeo e o pop-up de canais autorizados */
+.dlg.dlg-pequeno { width: min(660px, 96vw); }
+.rc-caixa { display: grid; gap: 4px; width: 100%; text-align: left; background: var(--cartao); border: 1px dashed var(--borda); border-radius: 10px; padding: 10px 14px; color: var(--texto); cursor: pointer; font: inherit; }
+.rc-caixa:hover, .rc-caixa:focus-visible { border-color: var(--foco); }
+.rc-caixa span { color: var(--suave); font-size: 13px; overflow-wrap: anywhere; }
+.rc-caixa .rc-caixa-dica { color: var(--foco); }
+#rc-msg { margin-top: 10px; }
+#dc-lista { margin-bottom: 14px; }

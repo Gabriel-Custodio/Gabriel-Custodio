@@ -223,26 +223,70 @@ def interpretar(resposta):
     }
 
 
-def assistir(video, inicio, fim, texto, *, ffmpeg, chat, pasta, executar=None, contexto="", prefixo="q"):
+def montar_mensagens_descricao(mosaico, texto, duracao, n_quadros, contexto=""):
+    """O pedido para DESCREVER a cena (o que acontece, em ordem): a base da narração do vídeo recriado."""
+    b64 = base64.b64encode(Path(mosaico).read_bytes()).decode("ascii")
+    fala = (texto or "").strip()[:TEXTO_MAX_CHARS] or "(sem fala no trecho)"
+    instrucoes = (
+        f"Você vai ASSISTIR uma cena de {duracao:.0f} segundos de um vídeo (jogo/live): a imagem é um mosaico com {n_quadros} "
+        "quadros da cena, em ordem, cada um com o número e o minuto:segundo dentro da cena. Abaixo está a fala EXATA da cena.\n\n"
+        + (f"CONTEXTO (não é fato do vídeo): {contexto}\n\n" if contexto else "")
+        + f"FALA:\n{fala}\n\n"
+        "Descreva o que ACONTECE na cena, em ordem, em até 3 frases curtas, em português do Brasil. Conte só o que dá para ver "
+        "nos quadros (e o que a fala confirma): ações, resultado, reações, textos na tela. NÃO invente nomes, números nem "
+        "acontecimentos que não apareçam.\n\n"
+        'Responda APENAS com JSON válido neste formato: {"descricao": "..."}'
+    )
+    return [{"role": "user", "content": [
+        {"type": "text", "text": instrucoes},
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+    ]}]
+
+
+def interpretar_descricao(resposta):
+    """{"descricao"} ou None se a resposta não serve."""
+    dados = _extrair_json(resposta)
+    if not dados:
+        return None
+    texto = " ".join(str(dados.get("descricao") or "").split())[:500]
+    return {"descricao": texto} if texto else None
+
+
+def quadros_da_cena(duracao):
+    """Mais quadros para cenas mais longas (1 a cada ~10 s), de 6 a 9 (mosaico 3x2 ou 3x3)."""
+    return max(QUADROS, min(9, int(round(float(duracao) / 10.0))))
+
+
+def descrever(video, inicio, fim, texto, *, ffmpeg, chat, pasta, executar=None, contexto="", prefixo="d"):
+    """A IA assiste a cena e diz o que acontece. {"descricao"} ou None (nunca levanta erro)."""
+    return assistir(video, inicio, fim, texto, ffmpeg=ffmpeg, chat=chat, pasta=pasta, executar=executar, contexto=contexto,
+                    prefixo=prefixo, montar=montar_mensagens_descricao, ler=interpretar_descricao,
+                    quadros=quadros_da_cena(float(fim) - float(inicio)))
+
+
+def assistir(video, inicio, fim, texto, *, ffmpeg, chat, pasta, executar=None, contexto="", prefixo="q",
+             montar=None, ler=None, quadros=QUADROS):
     """Assiste o trecho [inicio, fim] do vídeo. `chat(mensagens)` -> texto da resposta (ou None).
 
     Devolve o veredito (ver `interpretar`) ou None se não deu para assistir. Os quadros e o mosaico são apagados.
+    `montar`/`ler`/`quadros`: outro pedido e outro leitor da resposta (a descrição da cena usa os seus).
     """
+    montar, ler = montar or montar_mensagens, ler or interpretar
     pasta = Path(pasta)
-    quadros, mosaico = [], None
+    frames, mosaico = [], None
     try:
-        quadros = extrair_quadros(ffmpeg, video, inicio, fim, pasta, executar, prefixo=prefixo)
-        if len(quadros) < 2:
+        frames = extrair_quadros(ffmpeg, video, inicio, fim, pasta, executar, n=quadros, prefixo=prefixo)
+        if len(frames) < 2:
             return None
-        mosaico = montar_mosaico(quadros, pasta / f"{prefixo}_mosaico.jpg", inicio)
+        mosaico = montar_mosaico(frames, pasta / f"{prefixo}_mosaico.jpg", inicio)
         if not mosaico:
             return None
-        resposta = chat(montar_mensagens(mosaico, texto, float(fim) - float(inicio), len(quadros), contexto))
-        return interpretar(resposta)
+        resposta = chat(montar(mosaico, texto, float(fim) - float(inicio), len(frames), contexto))
+        return ler(resposta)
     except Exception:                                        # noqa: BLE001 - assistir nunca derruba a geração
         return None
     finally:
-        for _, arq in quadros:
+        for _, arq in frames:
             try:
                 Path(arq).unlink()
             except OSError:
