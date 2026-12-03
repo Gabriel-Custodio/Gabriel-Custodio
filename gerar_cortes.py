@@ -2219,7 +2219,12 @@ def assistir_candidatos(video_path, candidatos, api_key, limite, combinar=True):
         return visao.assistir(video_path, c['start'], c['end'], c.get('text', ''), ffmpeg=FFMPEG, chat=chat,
                               pasta=TEMP_DIR / "visao", executar=lambda cmd: run_cmd(cmd, timeout=60)[0])
 
-    return visao.revisar(ordenados, um, limite, combinar=combinar)
+    restantes = visao.revisar(ordenados, um, limite, combinar=combinar)
+    if not restantes:
+        print(f"   ⚠️  A IA assistiu {min(limite, len(ordenados))} trecho(s) e descartou todos (menu, tela parada, carregamento...). "
+              "Se o vídeo tem pouca imagem ou baixa qualidade e você quer cortes mesmo assim, coloque CORTES_VISAO=0 no .env "
+              "e gere de novo.")
+    return restantes
 
 
 def limite_visao_cortes(num_clips):

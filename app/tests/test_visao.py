@@ -227,6 +227,23 @@ class TestGeracao(unittest.TestCase):
             with mock.patch.dict(os.environ, {"CORTES_VISAO": "0"}):
                 self.assertIs(g.assistir_candidatos("v.mp4", cands, "chave", 6), cands)
 
+    def test_vetou_todos_explica_e_diz_como_desligar(self):
+        cands = [cand(0, 8.0), cand(100, 9.0)]
+        veto = {"nota": 1, "o_que_se_ve": "menu", "coerente": False, "descartar": True, "motivo": "menu"}
+        with mock.patch.object(visao, "assistir", return_value=veto), mock.patch("builtins.print") as imprimir:
+            self.assertEqual(g.assistir_candidatos("v.mp4", cands, "chave", 6), [])
+        texto = " ".join(str(c.args[0]) for c in imprimir.call_args_list if c.args)
+        self.assertIn("descartou todos", texto)
+        self.assertIn("CORTES_VISAO=0", texto)
+
+    def test_vetou_so_alguns_nao_mostra_o_aviso(self):
+        cands = [cand(0, 8.0), cand(100, 9.0)]
+        veto = {"nota": 1, "o_que_se_ve": "menu", "coerente": False, "descartar": True, "motivo": "menu"}
+        bom = {"nota": 8, "o_que_se_ve": "ação", "coerente": True, "descartar": False, "motivo": ""}
+        with mock.patch.object(visao, "assistir", side_effect=[veto, bom]), mock.patch("builtins.print") as imprimir:
+            self.assertEqual(len(g.assistir_candidatos("v.mp4", cands, "chave", 6)), 1)
+        self.assertNotIn("descartou todos", " ".join(str(c.args[0]) for c in imprimir.call_args_list if c.args))
+
     def test_assiste_cada_candidato_no_trecho_certo(self):
         chamadas = []
 
