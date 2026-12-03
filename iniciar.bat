@@ -79,7 +79,7 @@ echo ==========================================
 echo   MONITOR DE LIVES - TEMPO REAL
 echo ==========================================
 echo.
-echo Suporta: YouTube, Twitch, Kick
+echo Suporta: YouTube e Twitch, so de canais da lista de autorizados
 echo.
 set "url="
 set /p url="Cole a URL da live: "

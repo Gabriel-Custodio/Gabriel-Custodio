@@ -2,7 +2,7 @@
 """
 Monitor de Lives em Tempo Real - Fábrica de Cortes
 ==================================================
-Monitora lives ao vivo (YouTube, Twitch, Kick) e gera clips automáticos
+Monitora lives ao vivo (YouTube e Twitch, só de canais AUTORIZADOS) e gera clips automáticos
 baseados em picos de áudio e explosões de chat.
 
 Fluxo:
@@ -45,6 +45,7 @@ try:
         GAMEPLAY_SUBTITLE_WORDS_PER_CHUNK,
         GAMEPLAY_WATERMARK_PATH,
         clean_youtube_url,
+        verificar_video_autorizado,
         run_cmd,
         get_video_duration,
         transcribe_audio_groq,
@@ -1664,6 +1665,22 @@ def signal_handler(sig, frame):
     log("Interrupção recebida, finalizando...", "WARN")
     stop_event.set()
 
+def live_autorizada(url, verificar=None):
+    """(ok, motivo): a live é de um canal ATIVO na lista de canais autorizados (canais_permitidos.json)?
+
+    Mesma regra do monitor novo (`python -m monitor`) e do Recriar vídeo: só se assiste a quem permite cortar e postar o
+    conteúdo. Qualquer dúvida (link sem canal identificável, como Kick; yt-dlp sem resposta) = NÃO.
+    """
+    verificar = verificar or verificar_video_autorizado
+    try:
+        resultado, _ = verificar(url)
+    except Exception as erro:                                  # noqa: BLE001 - dúvida = não permitido
+        return False, f"Não consegui conferir o canal ({erro})."
+    if resultado.get("permitido"):
+        return True, resultado.get("motivo", "Canal autorizado.")
+    return False, resultado.get("motivo") or "Canal fora da lista de autorizados."
+
+
 def main():
     global current_live_config, groq_api_key, clip_duration
     global AUDIO_PEAK_THRESHOLD_DB, CHAT_VELOCITY_THRESHOLD, CLIP_DURATION, COOLDOWN_BETWEEN_CLIPS
@@ -1701,6 +1718,16 @@ def main():
     if not live_url:
         log("URL não fornecida", "ERROR")
         return 1
+
+    # Só se assiste a canal AUTORIZADO (a mesma lista do monitor novo e do Recriar vídeo)
+    log("🔐 Conferindo se o canal está na lista de canais autorizados...", "INFO")
+    autorizada, motivo = live_autorizada(live_url)
+    if not autorizada:
+        log(f"BLOQUEADO: {motivo}", "ERROR")
+        log("Adicione o canal na lista (aba Monitor de lives ou Recriar vídeo) só se quem é dono do canal permite cortar e "
+            "postar o conteúdo em outra plataforma. Kick não é aceita.", "ERROR")
+        return 3
+    log(f"   ✅ {motivo}")
 
     # Resolve URL e plataforma
     stream_url, platform = resolve_live_url(live_url)

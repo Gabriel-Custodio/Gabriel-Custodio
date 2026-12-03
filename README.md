@@ -132,7 +132,7 @@ Dê dois cliques em `iniciar.bat`.
 | 2 | **reparar/reprocessar** um corte que já existe (pede o caminho do arquivo `.mp4`) |
 | 3 | gera cortes de uma URL **com narração por IA** (voz pt-BR) |
 | 4 | **modo Gameplay / Streamer**: gera cortes de uma URL mantendo o áudio original |
-| 5 | **monitor de lives** (YouTube, Twitch, Kick): grava a live e gera cortes sozinho |
+| 5 | **monitor de lives** (YouTube e Twitch, só de canais da lista de autorizados; Kick não é aceita): grava a live e gera cortes sozinho |
 | 6 | sair |
 
 O modo "áudio original" para vídeos comuns não tem mais opção no menu. Para usá-lo, abra o CMD na pasta do projeto e rode:
