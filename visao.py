@@ -34,7 +34,7 @@ PENALIDADE_INCOERENTE = 1.0     # imagem e fala não batem: tira 1 ponto da nota
 MAX_CORTES = 12                 # quantos candidatos são assistidos para os cortes curtos (cada um = 1 chamada)
 MAX_LONGO = 16                  # quantos, quando a mesma análise também alimenta o vídeo longo
 TEXTO_MAX_CHARS = 1800          # quanto da fala vai junto
-FALHAS_PARA_DESISTIR = 2        # as 2 primeiras tentativas falharam (modelo fora do ar, sem rede): não tenta o resto
+FALHAS_PARA_DESISTIR = 2        # 2 falhas SEGUIDAS (modelo fora do ar, sem rede, limite da Groq): não tenta o resto do lote
 DESLIGADO = {"0", "false", "nao", "não", "off", "no"}
 
 
@@ -305,16 +305,22 @@ def revisar(candidatos, assistir_um, limite, *, combinar=True, log=print):
     PESO_FALA x nota da fala + PESO_VISAO x nota da visão (- PENALIDADE_INCOERENTE se não bate) e a lista é reordenada.
     Sem `combinar` (nota de outra escala) a ordem fica e a visão só veta. Quem não foi assistido segue como estava.
     """
-    saida, vistos, vetados, falhas = [], 0, 0, 0
+    saida, vistos, vetados, falhas, desistiu = [], 0, 0, 0, False
     for i, cand in enumerate(candidatos):
-        if i >= limite or (falhas >= FALHAS_PARA_DESISTIR and vistos == 0):
+        if i >= limite or desistiu:
             saida.append(cand)                               # fora do limite, ou a visão não responde: segue como estava
             continue
         veredito = assistir_um(cand)
         if veredito is None:
-            falhas += 1
+            falhas += 1                                      # falhas SEGUIDAS: um sucesso zera a conta
             saida.append(cand)
+            if falhas >= FALHAS_PARA_DESISTIR:
+                desistiu = True
+                if vistos:                                   # (sem nenhum visto, o aviso final já diz tudo)
+                    log(f"   ⚠️  A IA parou de assistir: {falhas} trechos seguidos sem resposta (limite da Groq ou rede). "
+                        "Os trechos restantes seguem só com a nota da fala.")
             continue
+        falhas = 0
         vistos += 1
         inicio = float(cand.get("start") or 0)
         if veredito["descartar"]:

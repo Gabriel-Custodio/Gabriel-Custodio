@@ -589,12 +589,16 @@ def get_vision_models_to_try(api_key: str | None = None) -> list[str]:
     return models
 
 
+GROQ_ESPERA_MAX_S = 20      # no 429, espera até isto (retry-after); pedindo mais que isso, passa para o próximo modelo
+
+
 def groq_chat_with_fallback(messages, api_key, model_getter, max_tokens=4000, temperature=0.7, timeout=120, retries=3):
-    """Chama o chat/completions do Groq com fallback automático entre modelos."""
+    """Chama o chat/completions do Groq com fallback automático entre modelos (até 2 tentativas por modelo: no 429 espera o
+    retry-after, se for curto, antes de repetir)."""
     models_to_try = model_getter(api_key) if callable(model_getter) else model_getter(api_key)
 
     for model in models_to_try:
-        result = groq_chat(messages, api_key, model, max_tokens, temperature, timeout, retries=1)
+        result = groq_chat(messages, api_key, model, max_tokens, temperature, timeout, retries=max(1, min(int(retries), 2)))
         if result is not None:
             if model != models_to_try[0]:
                 print(f"   ✅ Fallback funcionou com modelo: {model}")
@@ -641,9 +645,14 @@ def groq_chat(messages, api_key, model, max_tokens=4000, temperature=0.7, timeou
                 print(f"   ❌ Groq {response.status_code} ({model}): {response.text[:300]}")
                 return None
             try:
-                wait = min(float(response.headers.get('retry-after', wait)), 30)
+                espera = float(response.headers.get('retry-after', wait))
             except ValueError:
-                pass
+                espera = wait
+            if response.status_code == 429 and espera > GROQ_ESPERA_MAX_S:
+                # limite longo (ex.: cota do dia): esperar não adianta, deixa o próximo modelo tentar
+                print(f"   ⚠️  Groq 429 ({model}): limite de uso, pede {espera:.0f}s de espera; tentando outro modelo...")
+                return None
+            wait = min(espera, GROQ_ESPERA_MAX_S if response.status_code == 429 else 30)
             print(f"   ⚠️  Groq {response.status_code}, tentativa {attempt}/{retries}...")
 
         if attempt < retries:
