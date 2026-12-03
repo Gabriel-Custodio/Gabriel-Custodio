@@ -247,11 +247,13 @@ class RegistroCanais:
         if plataforma and plat != plataforma:
             raise ValueError("O link é de outra plataforma. Confira a plataforma escolhida.")
         plataforma = plat
-        nome = re.sub(r"\s+", " ", _sem_controle(dados.get("nome") or "")).strip()[:60] or canal.lstrip("@")
+        nome_pedido = re.sub(r"\s+", " ", _sem_controle(dados.get("nome") or "")).strip()[:60]
+        nome = nome_pedido or canal.lstrip("@")
         observacoes = re.sub(r"\s+", " ", _sem_controle(dados.get("observacoes") or "")).strip()[:300]
         layout = str(dados.get("layout") or "").strip()
         if layout and not RE_SLUG.match(layout):
             raise ValueError("Layout inválido.")
+        edicao = "ativo" in dados                      # a tela de edição manda o `ativo`; "adicionar" não manda
         ativo = dados.get("ativo", True)
         if not isinstance(ativo, bool):
             raise ValueError("Opção inválida.")
@@ -263,6 +265,13 @@ class RegistroCanais:
             antigo = next((c for c in canais if c["id"] == identificador), None)
             if antigo is None and len(canais) >= MAX_CANAIS:
                 raise ValueError(f"A lista aceita no máximo {MAX_CANAIS} canais. Apague um canal para adicionar outro.")
+            if antigo is not None and not edicao:
+                # Adicionar de novo um canal que JÁ está na lista não mexe no cadastro: continua suspenso se estava suspenso
+                # (reativar é uma decisão à parte) e não apaga observações nem layout. Só entra o que veio preenchido.
+                ativo = antigo.get("ativo", True) is True
+                nome = nome_pedido or antigo.get("nome") or nome
+                layout = layout or str(antigo.get("layout") or "")
+                observacoes = observacoes or str(antigo.get("observacoes") or "")
             entrada = {
                 "id": identificador, "plataforma": plataforma, "canal": canal, "nome": nome,
                 "pode_cortar": True, "pode_postar": True, "ativo": ativo, "layout": layout, "observacoes": observacoes,
@@ -270,7 +279,9 @@ class RegistroCanais:
             }
             canais = [c for c in canais if c["id"] != identificador] + [entrada]
             self._gravar(canais, corrompido)
-        return self._publico(entrada)
+        publico = self._publico(entrada)
+        publico["ja_existia"] = antigo is not None
+        return publico
 
     def definir_ativo(self, identificador, ativo):
         if not isinstance(ativo, bool):

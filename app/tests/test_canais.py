@@ -113,6 +113,34 @@ class TestRegistro(unittest.TestCase):
         self.assertEqual(len(self.reg.listar()), 1)
         self.assertEqual((b["nome"], b["criado_em"]), ("Alan Zoka", a["criado_em"]))
 
+    def test_adicionar_de_novo_nao_reativa_nem_apaga_o_cadastro(self):
+        """O pop-up do Recriar só "adiciona" (sem `ativo`): canal suspenso continua suspenso e observações/layout ficam."""
+        self.reg.salvar(pedido(nome="Alan Zoka", observacoes="autorizou por e-mail", layout="meu-layout"))
+        self.reg.definir_ativo("twitch:alanzoka", False)
+        r = self.reg.salvar({"canal": "https://www.twitch.tv/alanzoka"})
+        self.assertTrue(r["ja_existia"])
+        self.assertEqual(r["situacao"], "suspenso")
+        self.assertEqual((r["nome"], r["observacoes"], r["layout"]), ("Alan Zoka", "autorizou por e-mail", "meu-layout"))
+        self.assertFalse(self.reg.verificar("twitch.tv/alanzoka")["permitido"])
+        guardado = self.reg.listar()[0]
+        self.assertEqual((guardado["situacao"], guardado["observacoes"]), ("suspenso", "autorizou por e-mail"))
+
+    def test_adicionar_de_novo_com_campos_preenchidos_atualiza_so_eles(self):
+        self.reg.salvar(pedido(nome="Alan", observacoes="antiga"))
+        r = self.reg.salvar({"canal": "twitch.tv/alanzoka", "nome": "Alan Zoka", "observacoes": ""})
+        self.assertEqual((r["nome"], r["observacoes"]), ("Alan Zoka", "antiga"))
+
+    def test_canal_novo_nao_tem_ja_existia(self):
+        self.assertFalse(self.reg.salvar(pedido())["ja_existia"])
+
+    def test_edicao_com_ativo_explicito_continua_valendo(self):
+        """A tela do Monitor (editar) manda o `ativo`: aí dá para limpar as observações e reativar."""
+        self.reg.salvar(pedido(observacoes="antiga"))
+        self.reg.definir_ativo("twitch:alanzoka", False)
+        r = self.reg.salvar(pedido(ativo=True, observacoes=""))
+        self.assertEqual((r["situacao"], r["observacoes"]), ("ativo", ""))
+        self.assertTrue(r["ja_existia"])
+
     def test_mesmo_nome_em_plataformas_diferentes_sao_canais_diferentes(self):
         self.reg.salvar(pedido())
         self.reg.salvar(pedido(plataforma="youtube", canal="alanzoka"))

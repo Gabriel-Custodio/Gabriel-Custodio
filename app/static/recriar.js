@@ -94,15 +94,19 @@ async function rcAdicionar(ev) {
   if ($("dc-plataforma").value) corpo.plataforma = $("dc-plataforma").value;
   if ($("dc-nome").value.trim()) corpo.nome = $("dc-nome").value.trim();
   $("dc-adicionar").disabled = true;
+  let r;
   try {
-    await post("/api/canais", corpo);
+    r = await post("/api/canais", corpo);
   } catch (e) {
     dcErro(e.message);
     $("dc-adicionar").disabled = false;
     return;
   }
   $("dc-canal").value = ""; $("dc-nome").value = ""; $("dc-plataforma").value = "";
-  dcEstado("Canal adicionado");
+  const c = r && r.canal;
+  if (c && c.ja_existia && c.situacao !== "ativo") dcEstado("Este canal já estava na lista e continua SUSPENSO. Para reativar, use a aba Monitor de lives.");
+  else if (c && c.ja_existia) dcEstado("Este canal já estava na lista (nada foi alterado)");
+  else dcEstado("Canal adicionado");
   await rcCarregarCanais();
   $("dc-adicionar").disabled = RC.canais.length >= RC.maximo;
 }
