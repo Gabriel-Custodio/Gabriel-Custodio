@@ -337,7 +337,7 @@ $("btn-pasta").addEventListener("click", async () => {
   try {
     const estado = await api("/api/estado");
     mostrarPrerequisitos(estado.prerequisitos);
-    $("aviso-versao").hidden = Array.isArray(estado.recursos) && estado.recursos.includes("edicao") && estado.recursos.includes("linha_do_tempo") && estado.recursos.includes("canais") && estado.recursos.includes("monitor_lives") && estado.recursos.includes("titulo_editavel") && estado.recursos.includes("video_longo") && estado.recursos.includes("videos_longos") && estado.recursos.includes("segundo_link") && estado.recursos.includes("descricao") && estado.recursos.includes("reedicao") && estado.recursos.includes("recriar") && estado.recursos.includes("fade") && estado.recursos.includes("narracao");
+    $("aviso-versao").hidden = Array.isArray(estado.recursos) && estado.recursos.includes("edicao") && estado.recursos.includes("linha_do_tempo") && estado.recursos.includes("canais") && estado.recursos.includes("monitor_lives") && estado.recursos.includes("titulo_editavel") && estado.recursos.includes("video_longo") && estado.recursos.includes("videos_longos") && estado.recursos.includes("segundo_link") && estado.recursos.includes("descricao") && estado.recursos.includes("reedicao") && estado.recursos.includes("recriar") && estado.recursos.includes("fade") && estado.recursos.includes("narracao") && estado.recursos.includes("blocos");
     atualizarEstadoJob(estado.job);
     if (estado.job && estado.job.estado === "rodando") iniciarConsulta();
     else if (estado.job) consultarLog();

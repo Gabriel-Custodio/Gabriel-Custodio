@@ -37,6 +37,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))   # módulos puros da raiz do projeto (narração)
 import canais as modulo_canais
+import blocos as modulo_blocos
 import narracao as modulo_narracao
 from canais import PLATAFORMAS, RegistroCanais
 from lives import GerenteLives
@@ -48,7 +49,7 @@ PORTA_PADRAO = 8765
 MODOS = {"ia": "Narração por IA", "gameplay": "Gameplay / Streamer", "original": "Áudio original"}
 LAYOUTS = {"cam", "fit", "clipflow"}
 FUNDOS = {"blur", "black"}
-RECURSOS = ["edicao", "linha_do_tempo", "canais", "monitor_lives", "titulo_editavel", "video_longo", "videos_longos", "segundo_link", "descricao", "reedicao", "recriar", "fade", "narracao"]      # o que este servidor sabe fazer; a página confere (servidor antigo + página nova = aviso)
+RECURSOS = ["edicao", "linha_do_tempo", "canais", "monitor_lives", "titulo_editavel", "video_longo", "videos_longos", "segundo_link", "descricao", "reedicao", "recriar", "fade", "narracao", "blocos"]      # o que este servidor sabe fazer; a página confere (servidor antigo + página nova = aviso)
 RE_SLUG = re.compile(r"^[a-z0-9_-]{1,40}$")
 CAM_ALTURA_MIN, CAM_ALTURA_MAX, CAM_ALTURA_PADRAO = 300, 1100, 600
 ORDENS = ("cam_primeiro", "game_primeiro")
@@ -374,7 +375,13 @@ class Estado:
             valor = " ".join("".join(c for c in valor if ord(c) >= 32 and ord(c) != 127).split())[:TITULO_MAX].strip()
             if valor:
                 opcoes[chave] = valor
-        if opcoes["layout"] == "empilhado":
+        if opcoes["layout"] == "empilhado" and dados.get("blocos") is not None:     # de 1 a 4 caixas (formato novo)
+            limpo = Estado._layout_limpo({"nome": "", "blocos": dados["blocos"], "tarja": opcoes["tarja"]})
+            if limpo is None:
+                raise ValueError(f"Caixas inválidas: use de 1 a {modulo_blocos.MAX_BLOCOS} caixas dentro do quadro, "
+                                 f"cada bloco com pelo menos {modulo_blocos.ALTURA_MIN} px de altura.")
+            opcoes["blocos"] = limpo["blocos"]
+        elif opcoes["layout"] == "empilhado":
             limpo = Estado._layout_limpo({"nome": "", "cam": dados.get("cam"), "game": dados.get("game"),
                                           "cam_altura": dados.get("cam_altura", CAM_ALTURA_PADRAO),
                                           "ordem": dados.get("ordem", "cam_primeiro"), "tarja": opcoes["tarja"]})
@@ -846,6 +853,13 @@ class Estado:
 
     @staticmethod
     def _layout_limpo(dados):
+        if dados.get("blocos") is not None:                    # de 1 a 4 caixas empilhadas (blocos.py)
+            tarja = dados.get("tarja", True)
+            lista = modulo_blocos.normalizar(dados["blocos"], tarja) if isinstance(tarja, bool) else None
+            if lista is None:
+                return None
+            nome = re.sub(r"\s+", " ", str(dados.get("nome") or "")).strip()
+            return {"nome": nome[:60], "blocos": lista, "tarja": tarja}
         cam, game = caixa_valida(dados.get("cam")), caixa_valida(dados.get("game"))
         if cam is None or game is None:
             return None
@@ -872,7 +886,7 @@ class Estado:
             raise ValueError("O nome precisa ter pelo menos uma letra ou número.")
         limpo = self._layout_limpo({**dados, "nome": nome})
         if limpo is None:
-            raise ValueError("Layout inválido: confira as caixas da câmera e do gameplay e a altura.")
+            raise ValueError("Layout inválido: confira as caixas (de 1 a 4, dentro do quadro) e a altura dos blocos.")
         self.layouts.mkdir(parents=True, exist_ok=True)
         tmp = self.layouts / f"{slug}.tmp"
         tmp.write_text(json.dumps(limpo, ensure_ascii=False, indent=2), encoding="utf-8")

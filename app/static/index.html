@@ -456,35 +456,29 @@
     <div class="dlg-bloco" data-so="curto">
       <h3>1. Layout</h3>
       <label class="opcao"><input type="radio" name="ed-layout" value="empilhado" checked>
-        <span><strong>Câmera + gameplay (caixas)</strong><small>Você escolhe o recorte da câmera e o do gameplay e como eles ficam empilhados.</small></span></label>
+        <span><strong>Caixas (câmera, gameplay…)</strong><small>De 1 a 4 recortes do vídeo empilhados na tela vertical: você escolhe cada recorte, a ordem e a altura de cada bloco.</small></span></label>
       <label class="opcao"><input type="radio" name="ed-layout" value="inteiro">
         <span><strong>Tela inteira</strong><small>O vídeo todo no meio da tela vertical, com o fundo desfocado.</small></span></label>
       <p id="ed-inteiro-info" class="ajuda" hidden>Sem recorte: o corte inteiro (16:9) fica no meio, com o fundo desfocado. A legenda vai embaixo do vídeo.</p>
     </div>
 
     <div id="ed-caixas" class="dlg-bloco" data-so="curto">
-      <p class="ajuda">Pause o vídeo lá em cima num momento em que a câmera e o gameplay aparecem e clique em <strong>Usar este quadro</strong>. Depois <strong>arraste uma caixa para movê-la</strong> e puxe um canto para mudar o tamanho (a caixa pode ter <strong>qualquer formato</strong>, por exemplo uma câmera retangular: o recorte aparece inteiro, sem esticar nem cortar; segure <strong>Shift</strong> ao puxar um canto para manter a proporção).</p>
+      <p class="ajuda">Pause o vídeo lá em cima num momento em que o que você quer recortar aparece e clique em <strong>Usar este quadro</strong>. Comece com 2 caixas (câmera e gameplay) e use <strong>+ Adicionar caixa</strong> para ter até 4 (ou remova até ficar 1). <strong>Arraste uma caixa para movê-la</strong> e puxe um canto para mudar o tamanho (a caixa pode ter <strong>qualquer formato</strong>, por exemplo uma câmera retangular: o recorte aparece inteiro, sem esticar nem cortar; segure <strong>Shift</strong> ao puxar um canto para manter a proporção).</p>
       <div id="ed-area-caixas" hidden>
         <div class="ed-grade">
           <div class="ed-col">
             <h3>Versão em paisagem (vídeo original)</h3>
             <div id="ed-paisagem" class="ed-paisagem">
               <img id="ed-img" alt="Quadro do corte" draggable="false">
-              <div id="ed-cam" class="ed-caixa cam" title="Câmera: arraste para mover; cantos e lados mudam o tamanho (Shift mantém a proporção)"><span class="ed-rotulo">Câmera</span></div>
-              <div id="ed-game" class="ed-caixa game" title="Gameplay: arraste para mover; cantos e lados mudam o tamanho (Shift mantém a proporção)"><span class="ed-rotulo">Gameplay</span></div>
             </div>
           </div>
           <div class="ed-col ed-retrato-col">
             <h3>Versão em retrato</h3>
             <canvas id="ed-retrato" width="270" height="480" aria-label="Prévia do vídeo vertical"></canvas>
             <p id="ed-nitidez" class="ed-nitidez" role="status"></p>
-            <p class="ajuda">Arraste a linha branca para mudar a altura dos blocos.</p>
-            <button type="button" id="ed-ajustar-bloco" class="btn" title="Muda a altura do bloco da câmera para a proporção da caixa: o recorte preenche o bloco, sem fundo desfocado nas laterais">Ajustar o bloco da câmera ao formato da caixa</button>
-            <fieldset class="campo">
-              <legend>Ordem</legend>
-              <label class="inline"><input type="radio" name="ed-ordem" value="cam_primeiro" checked> Câmera em cima</label>
-              <label class="inline"><input type="radio" name="ed-ordem" value="game_primeiro"> Gameplay em cima</label>
-            </fieldset>
+            <p class="ajuda">Arraste as linhas brancas para mudar a altura dos blocos. O número no canto de cada bloco é o da caixa.</p>
+            <ol id="ed-blocos-lista" class="ed-blocos-lista" aria-label="Caixas, de cima para baixo"></ol>
+            <button type="button" id="ed-bloco-add" class="btn" title="Mais um recorte empilhado (até 4)">+ Adicionar caixa</button>
           </div>
         </div>
         <div class="acoes-form">

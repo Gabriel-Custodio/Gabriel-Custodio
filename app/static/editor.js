@@ -8,7 +8,6 @@ const ED_LEGENDA_Y = 150;                                         // = CAM_SUBTI
 const edTarjaImg = new Image();                                   // um quadro da tarja animada, só para a prévia
 edTarjaImg.onload = () => { try { edDesenharRetrato(); } catch (_) { /* editor ainda não aberto */ } };
 edTarjaImg.src = "/static/tarja_previa.jpg";
-const ED_CAM_MIN = 300, ED_CAM_MAX = 1100;
 const ED_MIN_LARGURA = 0.05;                       // caixa nunca menor que 5% da largura do quadro
 const ED_MIN_ALTURA = 0.05;                        // nem que 5% da altura
 let ED_Z = 10;
@@ -17,11 +16,8 @@ const ED = {
   lib: "cortes",                                   // "cortes" (vertical, caixas) ou "longos" (vídeo longo horizontal)
   momentos: [],                                    // vídeo longo: os momentos (para a lista ao lado da linha do tempo)
   corte: null,                                     // o corte que está sendo editado (objeto da lista)
-  cam: { x: 0.74, y: 0.35, w: 0.24, h: 0.2 },
-  game: { x: 0.2, y: 0, w: 0.5, h: 1 },
+  blocos: [],                                      // de 1 a 4 caixas empilhadas: {x, y, w, h, altura} (ver geometria)
   rec: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },        // vídeo longo: recorte livre do quadro
-  camAltura: 600,
-  ordem: "cam_primeiro",
   tarja: true,
   manter: false,                                   // ao trocar de quadro, mantém as caixas
   timer: null,
@@ -46,15 +42,53 @@ function edErro(msg) { $("ed-erro").textContent = msg || ""; $("ed-erro").hidden
 function edEstado(msg) { $("ed-estado").textContent = msg || ""; $("ed-estado").hidden = !msg; }
 
 // ---------------------------------------------------------------- geometria
+/* De 1 a 4 caixas empilhadas no vídeo vertical, de cima para baixo (= blocos.py). Cada bloco: a caixa no quadro original
+   {x, y, w, h} e a altura dele no vídeo (px). A altura do último é sempre o que sobra. A tarja fica entre o 1º e o 2º bloco
+   (com um bloco só, embaixo dele). */
+const ED_MAX_BLOCOS = 4, ED_BLOCO_MIN = 160;
+const ED_CORES = ["#ff3cac", "#19d3da", "#ffb020", "#7cff6b"];
 const edFaixa = () => (ED.tarja ? ED_FAIXA_ALTURA : 0);           // sem tarja, os blocos ficam colados
-const edGameAltura = () => ED_ALTURA - ED.camAltura - edFaixa();
-const edAlturaDoBloco = (tipo) => (tipo === "cam" ? ED.camAltura : edGameAltura());
+const edEspaco = () => ED_ALTURA - edFaixa();
 const edImgOk = () => edImg.naturalWidth > 0 && edImg.naturalHeight > 0;
 
-/* h/w (em frações do quadro) que mantém a proporção do espaço da caixa no vídeo vertical (caixa inicial e "ajustar") */
-function edRazao(tipo) {
-  const A = ED_LARGURA / edAlturaDoBloco(tipo);
-  return edImg.naturalWidth / (A * edImg.naturalHeight);
+/* alturas pares, cada uma com o mínimo, e a do último = o que sobra (tirando do maior bloco se faltar espaço) */
+function edNormalizarAlturas() {
+  const bs = ED.blocos, n = bs.length;
+  for (let i = 0; i < n - 1; i++) bs[i].altura = Math.max(ED_BLOCO_MIN, Math.round(bs[i].altura / 2) * 2);
+  let resto = edEspaco() - bs.slice(0, -1).reduce((s, b) => s + b.altura, 0);
+  while (resto < ED_BLOCO_MIN && n > 1) {
+    let maior = 0;
+    for (let i = 1; i < n - 1; i++) if (bs[i].altura > bs[maior].altura) maior = i;
+    const tirar = Math.min(ED_BLOCO_MIN - resto, bs[maior].altura - ED_BLOCO_MIN);
+    if (tirar <= 0) break;
+    bs[maior].altura -= tirar + (tirar % 2);
+    resto += tirar + (tirar % 2);
+  }
+  bs[n - 1].altura = resto;
+}
+
+/* onde fica cada bloco na prévia: [{y, h}], o começo da tarja e a altura da legenda (igual ao servidor) */
+function edLugares() {
+  const lugares = [];
+  let y = 0, yFaixa = 0;
+  ED.blocos.forEach((b, i) => {
+    lugares.push({ y, h: b.altura });
+    y += b.altura;
+    if (i === 0) { yFaixa = y; y += edFaixa(); }
+  });
+  const legenda = ED.tarja ? yFaixa + ED_LEGENDA_Y : ED.blocos.length > 1 ? yFaixa : Math.round(ED_ALTURA * 0.78);
+  return { lugares, yFaixa, legenda };
+}
+
+/* linhas de arraste: entre cada bloco e o seguinte (depois do 1º, a linha fica em cima da tarja) */
+function edDivisorias() {
+  const { lugares } = edLugares();
+  return lugares.slice(0, -1).map((l, i) => ({ i, y: l.y + l.h }));
+}
+
+/* h/w (em frações do quadro) que mantém a proporção do espaço do bloco no vídeo vertical (caixa nova) */
+function edRazao(altura) {
+  return edImg.naturalWidth / ((ED_LARGURA / altura) * edImg.naturalHeight);
 }
 
 /* A caixa pode ter QUALQUER formato (uma webcam retangular, por exemplo). Se o formato for diferente do espaço dela no
@@ -62,38 +96,56 @@ function edRazao(tipo) {
    Dentro de 3% de diferença ele só preenche o espaço, igual ao servidor (ENCAIXE_TOLERANCIA). */
 const ED_ENCAIXE_TOLERANCIA = 0.03;
 const ED_LARGURA_LONGO = 1920, ED_ALTURA_LONGO = 1080;
-function edProporcaoDiferente(tipo) {
-  const c = ED[tipo];
-  if (!edImgOk() || c.w <= 0 || c.h <= 0) return false;
-  const caixa = (c.w * edImg.naturalWidth) / (c.h * edImg.naturalHeight);
-  return Math.abs(caixa / (ED_LARGURA / edAlturaDoBloco(tipo)) - 1) > ED_ENCAIXE_TOLERANCIA;
+function edProporcaoDiferente(b) {
+  if (!edImgOk() || b.w <= 0 || b.h <= 0) return false;
+  const caixa = (b.w * edImg.naturalWidth) / (b.h * edImg.naturalHeight);
+  return Math.abs(caixa / (ED_LARGURA / b.altura) - 1) > ED_ENCAIXE_TOLERANCIA;
 }
 
-/* Mantém a caixa dentro do quadro (largura e altura livres, com um mínimo) */
-function edAjustar(tipo) {
-  const c = ED[tipo];
+/* Mantém a caixa dentro do quadro (largura e altura livres, com um mínimo). `c`: o objeto da caixa ou "rec". */
+function edAjustar(c) {
+  if (typeof c === "string") c = ED[c];
   c.w = Math.min(Math.max(c.w, ED_MIN_LARGURA), 1);
   c.h = Math.min(Math.max(c.h, ED_MIN_ALTURA), 1);
   c.x = Math.min(Math.max(c.x, 0), 1 - c.w);
   c.y = Math.min(Math.max(c.y, 0), 1 - c.h);
 }
 
-// ---------------------------------------------------------------- desenho
-function edPosicionarCaixas() {
-  for (const tipo of ["cam", "game"]) {
-    const el = $(`ed-${tipo}`), c = ED[tipo];
-    el.style.left = `${c.x * 100}%`;
-    el.style.top = `${c.y * 100}%`;
-    el.style.width = `${c.w * 100}%`;
-    el.style.height = `${c.h * 100}%`;
-  }
+/* layout antigo (câmera + gameplay) -> 2 blocos na mesma ordem e com as mesmas alturas (= blocos.do_layout_antigo) */
+function edBlocosDoAntigo(l, tarja) {
+  const camH = Math.round((l.cam_altura || 600) / 2) * 2, gameH = ED_ALTURA - (tarja ? ED_FAIXA_ALTURA : 0) - camH;
+  const cam = { ...l.cam, altura: camH }, game = { ...l.game, altura: gameH };
+  return l.ordem === "game_primeiro" ? [game, cam] : [cam, game];
 }
 
-function edBlocos() {
-  const camH = ED.camAltura, gameH = edGameAltura(), f = edFaixa();
-  return ED.ordem === "cam_primeiro"
-    ? { cam: 0, faixa: camH, game: camH + f, camH, gameH, topo: camH }
-    : { game: 0, faixa: gameH, cam: gameH + f, camH, gameH, topo: gameH };
+// ---------------------------------------------------------------- desenho
+/* uma caixa por bloco sobre o quadro original, com a cor e o número dele */
+function edPosicionarCaixas() {
+  const area = $("ed-paisagem");
+  const antigas = [...area.querySelectorAll(".ed-caixa.bloco")];
+  antigas.slice(ED.blocos.length).forEach((el) => el.remove());
+  ED.blocos.forEach((b, i) => {
+    let el = antigas[i];
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "ed-caixa bloco";
+      const rot = document.createElement("span");
+      rot.className = "ed-rotulo";
+      el.appendChild(rot);
+      edCriarAlcas(el);
+      el.addEventListener("pointerdown", (ev) => edIniciarArraste(ev, () => ED.blocos[Number(el.dataset.i)], el, false));
+      area.appendChild(el);
+    }
+    el.dataset.i = String(i);
+    const cor = ED_CORES[i % ED_CORES.length];
+    el.style.borderColor = cor; el.style.color = cor; el.style.background = `${cor}1f`;
+    el.querySelector(".ed-rotulo").textContent = `Caixa ${i + 1}`;
+    el.title = `Caixa ${i + 1}: arraste para mover; cantos e lados mudam o tamanho (Shift mantém a proporção)`;
+    el.style.left = `${b.x * 100}%`;
+    el.style.top = `${b.y * 100}%`;
+    el.style.width = `${b.w * 100}%`;
+    el.style.height = `${b.h * 100}%`;
+  });
 }
 
 /* Desenha o recorte `c` no bloco (dx, dy, dw, dh) da prévia: preenchendo o bloco, ou (encaixe) inteiro sobre um fundo desfocado.
@@ -118,72 +170,72 @@ function edDesenharBloco(c, W, H, dx, dy, dw, dh, encaixe, ctx = edCtx, img = ed
   ctx.restore();
 }
 
+function edTextoNaPrevia(texto, y, tamanho) {
+  edCtx.fillStyle = "#fff";
+  edCtx.textAlign = "center";
+  edCtx.font = `bold ${tamanho}px system-ui, sans-serif`;
+  edCtx.strokeStyle = "#000"; edCtx.lineWidth = 3;
+  edCtx.strokeText(texto, edCanvas.width / 2, y);
+  edCtx.fillText(texto, edCanvas.width / 2, y);
+}
+
 function edDesenharRetrato() {
-  const k = edCanvas.width / ED_LARGURA, b = edBlocos();
+  const k = edCanvas.width / ED_LARGURA, { lugares, yFaixa, legenda } = edLugares();
   edCtx.fillStyle = "#000";
   edCtx.fillRect(0, 0, edCanvas.width, edCanvas.height);
   if (edImgOk()) {
     const W = edImg.naturalWidth, H = edImg.naturalHeight;
-    for (const tipo of ["cam", "game"]) {
-      edDesenharBloco(ED[tipo], W, H, 0, b[tipo] * k, edCanvas.width, (tipo === "cam" ? b.camH : b.gameH) * k, edProporcaoDiferente(tipo));
-    }
+    ED.blocos.forEach((b, i) => {
+      edDesenharBloco(b, W, H, 0, lugares[i].y * k, edCanvas.width, lugares[i].h * k, edProporcaoDiferente(b));
+      edCtx.fillStyle = ED_CORES[i % ED_CORES.length];                 // número do bloco no canto (a cor da caixa)
+      edCtx.fillRect(4, lugares[i].y * k + 4, 16, 14);
+      edCtx.fillStyle = "#000"; edCtx.font = "bold 11px system-ui, sans-serif"; edCtx.textAlign = "center";
+      edCtx.fillText(String(i + 1), 12, lugares[i].y * k + 15);
+    });
   }
   if (ED.tarja) {
     const arte = edTarjaImg.naturalWidth > 0;                     // a arte já traz "inscreva-se, curta, comente"
-    if (arte) edCtx.drawImage(edTarjaImg, 0, b.faixa * k, edCanvas.width, ED_FAIXA_ALTURA * k);
-    else { edCtx.fillStyle = "#d91e18"; edCtx.fillRect(0, b.faixa * k, edCanvas.width, ED_FAIXA_ALTURA * k); }
-    edCtx.fillStyle = "#fff";
-    edCtx.textAlign = "center";
-    if ($("ed-legenda").checked) {
-      edCtx.font = "bold 13px system-ui, sans-serif";
-      edCtx.strokeStyle = "#000"; edCtx.lineWidth = 3;
-      edCtx.strokeText("LEGENDA", edCanvas.width / 2, (b.faixa + ED_LEGENDA_Y) * k + 4);
-      edCtx.fillText("LEGENDA", edCanvas.width / 2, (b.faixa + ED_LEGENDA_Y) * k + 4);
-    }
-    if (!arte) {
-      edCtx.font = "bold 9px system-ui, sans-serif";
-      edCtx.fillText("CURTA · COMENTE · COMPARTILHE", edCanvas.width / 2, (b.faixa + 270) * k);
-    }
-  } else if ($("ed-legenda").checked) {
-    edCtx.fillStyle = "#fff";
-    edCtx.textAlign = "center";
-    edCtx.font = "bold 13px system-ui, sans-serif";
-    edCtx.strokeStyle = "#000"; edCtx.lineWidth = 3;
-    edCtx.strokeText("LEGENDA", edCanvas.width / 2, b.topo * k + 5);
-    edCtx.fillText("LEGENDA", edCanvas.width / 2, b.topo * k + 5);
+    if (arte) edCtx.drawImage(edTarjaImg, 0, yFaixa * k, edCanvas.width, ED_FAIXA_ALTURA * k);
+    else { edCtx.fillStyle = "#d91e18"; edCtx.fillRect(0, yFaixa * k, edCanvas.width, ED_FAIXA_ALTURA * k); }
+    if (!arte) edTextoNaPrevia("CURTA · COMENTE · COMPARTILHE", (yFaixa + 270) * k, 9);
   }
-  // linha de arraste entre o bloco de cima e a faixa (ou o outro bloco)
-  const y = b.topo * k;
-  edCtx.strokeStyle = "#fff";
-  edCtx.lineWidth = 2;
-  edCtx.setLineDash([6, 4]);
-  edCtx.beginPath(); edCtx.moveTo(0, y); edCtx.lineTo(edCanvas.width, y); edCtx.stroke();
-  edCtx.setLineDash([]);
-  edCtx.fillStyle = "#fff";
-  edCtx.fillRect(edCanvas.width / 2 - 16, y - 3, 32, 6);
+  if ($("ed-legenda").checked) edTextoNaPrevia("LEGENDA", legenda * k + 4, 13);
+  for (const d of edDivisorias()) {                               // linhas de arraste entre os blocos
+    const y = d.y * k;
+    edCtx.strokeStyle = "#fff";
+    edCtx.lineWidth = 2;
+    edCtx.setLineDash([6, 4]);
+    edCtx.beginPath(); edCtx.moveTo(0, y); edCtx.lineTo(edCanvas.width, y); edCtx.stroke();
+    edCtx.setLineDash([]);
+    edCtx.fillStyle = "#fff";
+    edCtx.fillRect(edCanvas.width / 2 - 16, y - 3, 32, 6);
+  }
 }
 
-/* Quantas vezes a câmera é esticada até a largura da tela (1080 px). Acima de ~2,2x ela perde definição. */
-function edAmpliacao() {
-  if (!edImgOk() || ED.cam.w <= 0 || ED.cam.h <= 0) return 0;
-  const largura = ED.cam.w * edImg.naturalWidth, altura = ED.cam.h * edImg.naturalHeight;
-  return edProporcaoDiferente("cam") ? Math.min(ED_LARGURA / largura, ED.camAltura / altura) : ED_LARGURA / largura;
+/* Quantas vezes o recorte de um bloco é esticado até a largura da tela (1080 px). Acima de ~2,2x ele perde definição. */
+function edAmpliacao(b) {
+  if (!edImgOk() || b.w <= 0 || b.h <= 0) return 0;
+  const largura = b.w * edImg.naturalWidth, altura = b.h * edImg.naturalHeight;
+  return edProporcaoDiferente(b) ? Math.min(ED_LARGURA / largura, b.altura / altura) : ED_LARGURA / largura;
 }
 
+/* nitidez: vale a do bloco mais ampliado (o que mais perde definição) */
 function edNitidez() {
-  const a = edAmpliacao(), W = edImg.naturalWidth, H = edImg.naturalHeight;
-  let nivel = "ok", texto = `Câmera ampliada ${a.toFixed(1)}x: nítida.`;
+  let pior = 0, a = 0;
+  ED.blocos.forEach((b, i) => { const x = edAmpliacao(b); if (x > a) { a = x; pior = i; } });
+  const W = edImg.naturalWidth, H = edImg.naturalHeight, qual = ED.blocos.length > 1 ? `Caixa ${pior + 1}` : "A caixa";
+  let nivel = "ok", texto = `${qual} ampliada ${a.toFixed(1)}x: nítida.`;
   if (a > 3.2) {
     nivel = "erro";
-    texto = `Câmera ampliada ${a.toFixed(1)}x: vai ficar borrada. Puxe os cantos da caixa da câmera para pegar uma área maior.`;
+    texto = `${qual} ampliada ${a.toFixed(1)}x: vai ficar borrada. Puxe os cantos dela para pegar uma área maior.`;
   } else if (a > 2.2) {
     nivel = "aviso";
-    texto = `Câmera ampliada ${a.toFixed(1)}x: pode ficar um pouco macia. Uma caixa maior fica mais nítida.`;
+    texto = `${qual} ampliada ${a.toFixed(1)}x: pode ficar um pouco macia. Uma caixa maior fica mais nítida.`;
   } else if (a > 1.6) {
-    texto = `Câmera ampliada ${a.toFixed(1)}x: boa.`;
+    texto = `${qual} ampliada ${a.toFixed(1)}x: boa.`;
   }
   if (W < 1800 && H < 1000) {
-    texto += ` O vídeo de origem tem só ${W}x${H}; com 1080p a câmera ficaria bem mais nítida (instale o Node.js e gere o corte de novo).`;
+    texto += ` O vídeo de origem tem só ${W}x${H}; com 1080p ficaria bem mais nítido (instale o Node.js e gere o corte de novo).`;
     if (nivel === "ok") nivel = "aviso";
   } else {
     texto += ` (origem ${W}x${H})`;
@@ -191,45 +243,118 @@ function edNitidez() {
   return { nivel, texto };
 }
 
+/* lista dos blocos ao lado da prévia: subir, descer, ajustar a altura ao formato da caixa, remover; e "+ Adicionar caixa" */
+function edDesenharListaBlocos() {
+  const n = ED.blocos.length;
+  $("ed-blocos-lista").replaceChildren(...ED.blocos.map((b, i) => {
+    const li = document.createElement("li");
+    const cor = document.createElement("span");
+    cor.className = "ed-bloco-cor";
+    cor.style.background = ED_CORES[i % ED_CORES.length];
+    const nome = document.createElement("span");
+    nome.className = "ed-bloco-nome";
+    nome.textContent = `Caixa ${i + 1} · ${b.altura} px${i === 0 && n > 1 ? " (em cima)" : ""}`;
+    const mk = (texto, titulo, fn, desligado) => {
+      const bt = document.createElement("button");
+      bt.type = "button"; bt.className = "btn"; bt.textContent = texto; bt.title = titulo; bt.disabled = !!desligado;
+      bt.addEventListener("click", fn);
+      return bt;
+    };
+    li.append(cor, nome,
+      mk("↑", "Sobe este bloco", () => edMoverBloco(i, -1), i === 0),
+      mk("↓", "Desce este bloco", () => edMoverBloco(i, 1), i === n - 1),
+      mk("Ajustar altura", "Muda a altura do bloco para o formato da caixa: o recorte preenche o bloco, sem fundo desfocado", () => edAjustarAltura(i), n === 1),
+      mk("Remover", "Tira esta caixa do vídeo", () => edRemoverBloco(i), n === 1));
+    return li;
+  }));
+  $("ed-bloco-add").disabled = n >= ED_MAX_BLOCOS;
+}
+
 function edAtualizar() {
   if (!edImgOk()) return;
-  edAjustar("cam");
-  edAjustar("game");
+  if (!ED.blocos.length) edCaixasPadrao();
+  ED.blocos.forEach(edAjustar);
+  edNormalizarAlturas();
   edPosicionarCaixas();
   edDesenharRetrato();
+  edDesenharListaBlocos();
   const n = edNitidez();
   const el = $("ed-nitidez");
   el.className = `ed-nitidez ${n.nivel}`;
   el.textContent = n.texto;
 }
 
+// ---------------------------------------------------------------- adicionar, mover, remover e ajustar blocos
+function edMoverBloco(i, passo) {
+  const j = i + passo, bs = ED.blocos;
+  if (j < 0 || j >= bs.length) return;
+  [bs[i], bs[j]] = [bs[j], bs[i]];                             // o bloco leva a altura junto
+  edAtualizar();
+}
+
+function edRemoverBloco(i) {
+  const bs = ED.blocos;
+  if (bs.length <= 1) return;
+  const [fora] = bs.splice(i, 1);
+  const vizinho = bs[Math.min(i, bs.length - 1)];
+  vizinho.altura += fora.altura;                                // a altura dele vai para o vizinho
+  edAtualizar();
+}
+
+function edAdicionarBloco() {
+  const bs = ED.blocos;
+  if (bs.length >= ED_MAX_BLOCOS || !edImgOk()) return;
+  let maior = 0;
+  bs.forEach((b, i) => { if (b.altura > bs[maior].altura) maior = i; });
+  const altura = Math.max(ED_BLOCO_MIN, Math.round(bs[maior].altura / 4) * 2);   // metade do maior bloco
+  bs[maior].altura -= altura;
+  const w = 0.3, h = Math.min(0.9, w * edRazao(altura));
+  bs.push({ x: 0.35, y: Math.max(0, (1 - h) / 2), w, h, altura });
+  edAtualizar();
+}
+
+/* altura do bloco i no formato da caixa dele; a diferença sai do vizinho (o de baixo, ou o de cima no último) */
+function edAjustarAltura(i) {
+  const bs = ED.blocos, b = bs[i];
+  if (!edImgOk() || bs.length < 2) return;
+  const j = i < bs.length - 1 ? i + 1 : i - 1;
+  const alvo = Math.round((ED_LARGURA * (b.h * edImg.naturalHeight) / (b.w * edImg.naturalWidth)) / 2) * 2;
+  const total = b.altura + bs[j].altura;
+  b.altura = Math.min(Math.max(alvo, ED_BLOCO_MIN), total - ED_BLOCO_MIN);
+  bs[j].altura = total - b.altura;
+  edAtualizar();
+}
+$("ed-bloco-add").addEventListener("click", edAdicionarBloco);
+
 // ---------------------------------------------------------------- mover e redimensionar caixas
-for (const tipo of ["cam", "game", "rec"]) {
-  const el = $(`ed-${tipo}`);
+function edCriarAlcas(el) {
   for (const canto of ["nw", "ne", "sw", "se", "n", "s", "e", "w"]) {
     const h = document.createElement("span");
     h.className = `ed-alca ${canto}`;
     h.dataset.canto = canto;
     el.appendChild(h);
   }
-  el.addEventListener("pointerdown", (ev) => edIniciarArraste(ev, tipo, el));
 }
+edCriarAlcas($("ed-rec"));
+$("ed-rec").addEventListener("pointerdown", (ev) => edIniciarArraste(ev, () => ED.rec, $("ed-rec"), true));
 
-function edPonto(ev, tipo) {
-  const r = $(tipo === "rec" ? "ed-rec-paisagem" : "ed-paisagem").getBoundingClientRect();
+function edPonto(ev, rec) {
+  const r = $(rec ? "ed-rec-paisagem" : "ed-paisagem").getBoundingClientRect();
   return { x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height };
 }
 
-function edIniciarArraste(ev, tipo, el) {
-  if (tipo === "rec" ? !edRecImgOk() : !edImgOk()) return;
+/* `caixa()`: devolve o objeto da caixa que está sendo mexida; `rec`: o recorte do vídeo longo */
+function edIniciarArraste(ev, caixa, el, rec) {
+  if (rec ? !edRecImgOk() : !edImgOk()) return;
   ev.preventDefault();
   const canto = ev.target.dataset ? ev.target.dataset.canto : undefined;
-  const p0 = edPonto(ev, tipo), c0 = { ...ED[tipo] };
+  const p0 = edPonto(ev, rec), c0 = { ...caixa() };
   ED_Z += 1;
   el.style.zIndex = String(ED_Z);                     // a caixa mexida fica por cima (sem mexer no DOM: isso pode interromper o arraste)
   try { el.setPointerCapture(ev.pointerId); } catch (_) { /* sem captura: os eventos seguem no próprio elemento */ }
   const mover = (e) => {
-    const p = edPonto(e, tipo), c = ED[tipo];
+    const p = edPonto(e, rec), c = caixa();
+    if (!c) return;
     if (!canto) {
       c.x = c0.x + (p.x - p0.x);
       c.y = c0.y + (p.y - p0.y);
@@ -249,7 +374,7 @@ function edIniciarArraste(ev, tipo, el) {
       c.x = dx > 0 ? ax : dx < 0 ? ax - w : c0.x;
       c.y = dy > 0 ? ay : dy < 0 ? ay - h : c0.y;
     }
-    if (tipo === "rec") edAtualizarRecorte(); else edAtualizar();
+    if (rec) edAtualizarRecorte(); else edAtualizar();
   };
   const soltar = () => {
     el.removeEventListener("pointermove", mover);
@@ -261,18 +386,25 @@ function edIniciarArraste(ev, tipo, el) {
   el.addEventListener("pointercancel", soltar);
 }
 
-// ---------------------------------------------------------------- linha divisória no retrato
-edCanvas.addEventListener("pointerdown", (ev) => {
-  if (!edImgOk()) return;
+// ---------------------------------------------------------------- linhas divisórias no retrato
+function edDivisoriaPerto(ev) {
   const r = edCanvas.getBoundingClientRect(), k = edCanvas.width / ED_LARGURA, esc = r.height / edCanvas.height;
   const yTela = (ev.clientY - r.top) / esc;
-  if (Math.abs(yTela - edBlocos().topo * k) > 12) return;
+  return edDivisorias().find((d) => Math.abs(yTela - d.y * k) <= 12) || null;
+}
+
+edCanvas.addEventListener("pointerdown", (ev) => {
+  if (!edImgOk()) return;
+  const d = edDivisoriaPerto(ev);
+  if (!d) return;
   ev.preventDefault();
   try { edCanvas.setPointerCapture(ev.pointerId); } catch (_) { /* idem */ }
-  const mover = (e) => {
-    const topo = Math.round(((e.clientY - r.top) / esc) / k / 2) * 2;
-    const camAltura = ED.ordem === "cam_primeiro" ? topo : ED_ALTURA - edFaixa() - topo;
-    ED.camAltura = Math.min(Math.max(camAltura, ED_CAM_MIN), ED_CAM_MAX);
+  const r = edCanvas.getBoundingClientRect(), k = edCanvas.width / ED_LARGURA, esc = r.height / edCanvas.height;
+  const i = d.i, inicio = edLugares().lugares[i].y, total = ED.blocos[i].altura + ED.blocos[i + 1].altura;
+  const mover = (e) => {                                     // a linha divide a altura entre o bloco de cima e o de baixo
+    const y = Math.round(((e.clientY - r.top) / esc) / k / 2) * 2;
+    ED.blocos[i].altura = Math.min(Math.max(y - inicio, ED_BLOCO_MIN), total - ED_BLOCO_MIN);
+    ED.blocos[i + 1].altura = total - ED.blocos[i].altura;
     edAtualizar();
   };
   const soltar = () => {
@@ -286,25 +418,12 @@ edCanvas.addEventListener("pointerdown", (ev) => {
 });
 edCanvas.addEventListener("pointermove", (ev) => {
   if (!edImgOk()) return;
-  const r = edCanvas.getBoundingClientRect(), k = edCanvas.width / ED_LARGURA, esc = r.height / edCanvas.height;
-  edCanvas.style.cursor = Math.abs((ev.clientY - r.top) / esc - edBlocos().topo * k) <= 12 ? "row-resize" : "default";
+  edCanvas.style.cursor = edDivisoriaPerto(ev) ? "row-resize" : "default";
 });
 
-document.querySelectorAll('input[name="ed-ordem"]').forEach((el) => el.addEventListener("change", () => {
-  ED.ordem = document.querySelector('input[name="ed-ordem"]:checked').value;
-  edAtualizar();
-}));
 $("ed-tarja").addEventListener("change", () => { ED.tarja = $("ed-tarja").checked; edAtualizar(); });
 $("ed-legenda").addEventListener("change", edAtualizar);
 $("ed-espelhar").addEventListener("change", () => { edAtualizar(); edAtualizarRecorte(); });
-
-/* Deixa o bloco da câmera com a MESMA proporção da caixa: o recorte preenche o bloco inteiro, sem fundo desfocado nas laterais */
-$("ed-ajustar-bloco").addEventListener("click", () => {
-  if (!edImgOk()) return;
-  const c = ED.cam, alvo = ED_LARGURA * (c.h * edImg.naturalHeight) / (c.w * edImg.naturalWidth);
-  ED.camAltura = Math.min(Math.max(Math.round(alvo / 2) * 2, ED_CAM_MIN), ED_CAM_MAX);
-  edAtualizar();
-});
 
 // ---------------------------------------------------------------- layout: tela inteira ou câmera + gameplay
 const edLayout = () => document.querySelector('input[name="ed-layout"]:checked').value;
@@ -316,7 +435,7 @@ function edMostrarLayout() {
   $("ed-inteiro-info").hidden = empilhado;
   $("ed-pegar-quadro").hidden = !empilhado;                 // o vídeo e a linha do tempo servem aos dois layouts
   $("ed-tarja-rotulo").textContent = empilhado
-    ? "Tarja animada entre a câmera e o gameplay (a arte “Play & Cena” em loop, com a legenda no meio)"
+    ? "Tarja animada logo abaixo da 1ª caixa (a arte “Play & Cena” em loop, com a legenda no meio)"
     : "Tarja animada acima do vídeo (a arte “Play & Cena” em loop, com o título do corte em branco)";
   if (empilhado) edAtualizar();
 }
@@ -324,14 +443,16 @@ document.querySelectorAll('input[name="ed-layout"]').forEach((el) => el.addEvent
 
 // ---------------------------------------------------------------- quadro do próprio corte bruto
 function edCaixasPadrao() {
-  // caixas iniciais com a proporção do espaço delas no vídeo (a pessoa muda o formato depois, se quiser)
-  ED.cam = { x: 0.74, y: 0.35, w: 0.24, h: 0.24 * edRazao("cam") };
-  const larguraGame = 0.8 / edRazao("game");                       // 80% da altura: sobra espaço para mover nos dois sentidos
-  ED.game = { x: 0, y: 0, w: larguraGame, h: larguraGame * edRazao("game") };
-  edAjustar("cam");
-  edAjustar("game");
-  ED.game.x = (1 - ED.game.w) / 2;
-  ED.game.y = (1 - ED.game.h) / 2;
+  // duas caixas iniciais (câmera em cima, gameplay embaixo) com a proporção do espaço delas; dá para mudar tudo depois
+  const camH = 600, gameH = edEspaco() - camH;
+  const cam = { x: 0.74, y: 0.35, w: 0.24, h: 0.24 * edRazao(camH), altura: camH };
+  const larguraGame = 0.8 / edRazao(gameH);                        // 80% da altura: sobra espaço para mover nos dois sentidos
+  const game = { x: 0, y: 0, w: larguraGame, h: larguraGame * edRazao(gameH), altura: gameH };
+  edAjustar(cam);
+  edAjustar(game);
+  game.x = (1 - game.w) / 2;
+  game.y = (1 - game.h) / 2;
+  ED.blocos = [cam, game];
 }
 
 function edMostrarImagem(src, manter) {
@@ -453,13 +574,12 @@ function edAbrir(corte, lib = "cortes") {
   NARR.abrir(op);
   ED.tarja = $("ed-tarja").checked;
   ED.manter = false;
-  if (op && op.layout === "empilhado") {
-    ED.cam = { ...op.cam }; ED.game = { ...op.game }; ED.camAltura = op.cam_altura; ED.ordem = op.ordem;
+  if (op && op.layout === "empilhado") {                    // edição antiga (câmera + gameplay) vira 2 caixas
+    ED.blocos = Array.isArray(op.blocos) ? op.blocos.map((b) => ({ ...b })) : edBlocosDoAntigo(op, ED.tarja);
     ED.manter = true;
   } else {
-    ED.camAltura = 600; ED.ordem = "cam_primeiro";
+    ED.blocos = [];
   }
-  edMarcar("ed-ordem", ED.ordem);
   $("ed-nome").value = "";
   $("ed-area-caixas").hidden = true;
   edImg.removeAttribute("src");
@@ -644,7 +764,7 @@ function edOpcoes() {
   const o = { layout: edLayout(), tarja: $("ed-tarja").checked, legenda: $("ed-legenda").checked,
               resumo: $("ed-resumo").checked, cta: $("ed-cta").checked, fade: $("ed-fade").checked, espelhar: $("ed-espelhar").checked };
   if (o.layout === "empilhado") {
-    Object.assign(o, { cam: ED.cam, game: ED.game, cam_altura: ED.camAltura, ordem: ED.ordem });
+    o.blocos = ED.blocos.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, altura: b.altura }));
   }
   const trechos = TLUI.trechos();                             // null = vídeo inteiro
   if (trechos) o.trechos = trechos;
@@ -724,8 +844,8 @@ $("ed-salvar").addEventListener("click", async () => {
   if (!nome) { edErro("Dê um nome ao layout para salvá-lo."); return; }
   if (!edImgOk()) { edErro("Espere o quadro carregar."); return; }
   try {
-    const r = await post("/api/layouts", { nome, cam: ED.cam, game: ED.game, cam_altura: ED.camAltura,
-                                           ordem: ED.ordem, tarja: ED.tarja });
+    const r = await post("/api/layouts", { nome, tarja: ED.tarja,
+                                           blocos: ED.blocos.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, altura: b.altura })) });
     edEstado(`Layout “${r.layout.nome}” salvo`);
     await edCarregarLista();
   } catch (e) {
@@ -760,10 +880,10 @@ async function edCarregarLista() {
 
 function edAplicar(l) {
   edMarcar("ed-layout", "empilhado");
-  ED.cam = { ...l.cam }; ED.game = { ...l.game }; ED.camAltura = l.cam_altura; ED.ordem = l.ordem;
   ED.tarja = l.tarja !== false;
+  ED.blocos = Array.isArray(l.blocos) ? l.blocos.map((b) => ({ ...b })) : edBlocosDoAntigo(l, ED.tarja);
+  ED.manter = true;
   $("ed-tarja").checked = ED.tarja;
-  edMarcar("ed-ordem", l.ordem);
   $("ed-nome").value = l.nome || "";
   edErro("");
   edMostrarLayout();

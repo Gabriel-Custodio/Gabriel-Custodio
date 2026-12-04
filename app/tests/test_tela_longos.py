@@ -48,7 +48,7 @@ class TestTela(unittest.TestCase):
             self.assertIn(f'id="{nome}"', HTML)
 
     def test_editor_tem_caixa_livre_e_espelhar(self):
-        for nome in ("ed-espelhar", "ed-ajustar-bloco"):
+        for nome in ("ed-espelhar", "ed-blocos-lista", "ed-bloco-add"):         # de 1 a 4 caixas, cada uma com "Ajustar altura"
             self.assertIn(f'id="{nome}"', HTML)
         js = (ESTATICO / "editor.js").read_text(encoding="utf-8")
         for lado in ("nw", "ne", "sw", "se", "n", "s", "e", "w"):
@@ -65,7 +65,7 @@ class TestTela(unittest.TestCase):
         self.assertRegex(HTML, r'id="ed-bloco-recorte"[^>]*data-so="longo"|data-so="longo"[^>]*id="ed-bloco-recorte"')
         js = (ESTATICO / "editor.js").read_text(encoding="utf-8")
         self.assertIn("lo.recorte = ED.rec", js)
-        self.assertIn('["cam", "game", "rec"]', js)
+        self.assertIn('edIniciarArraste(ev, () => ED.rec, $("ed-rec"), true)', js)
         self.assertIn(".ed-caixa.rec", (ESTATICO / "estilo.css").read_text(encoding="utf-8"))
 
     def test_o_template_do_longo_tem_o_que_o_script_procura(self):

@@ -4659,9 +4659,21 @@ def _valid_box(box):
 
 
 def normalize_saved_layout(data):
-    """Valida o conteúdo de um layout salvo e devolve a versão limpa, ou None se algo estiver errado."""
+    """Valida o conteúdo de um layout salvo e devolve a versão limpa, ou None se algo estiver errado.
+
+    Dois formatos: `blocos` (de 1 a 4 caixas empilhadas, ver blocos.py) ou o antigo, câmera + gameplay (cam/game/cam_altura/ordem).
+    """
     if not isinstance(data, dict):
         return None
+    if data.get("blocos") is not None:
+        import blocos as modulo_blocos
+        tarja = data.get("tarja", True)
+        if not isinstance(tarja, bool):
+            return None
+        lista = modulo_blocos.normalizar(data["blocos"], tarja)
+        if lista is None:
+            return None
+        return {"nome": str(data.get("nome") or "")[:60], "blocos": lista, "tarja": tarja}
     cam, game = _valid_box(data.get("cam") or {}), _valid_box(data.get("game") or {})
     if cam is None or game is None:
         return None
@@ -4736,10 +4748,33 @@ def graph_bloco(entrada, rotulo, w, h, recorte="", encaixe=False, espelhar=False
             f"[{rotulo}_fundo][{rotulo}_frente]overlay=(W-w)/2:(H-h)/2,setsar=1[{rotulo}]")
 
 
+def blocos_geometry(src_w, src_h, layout):
+    """Medidas do layout de 1 a 4 caixas (blocos.py): um item por bloco, de cima para baixo, ou None se não der."""
+    import blocos as modulo_blocos
+    tarja = layout.get("tarja", True)
+    lista = modulo_blocos.normalizar(layout.get("blocos"), tarja)
+    if lista is None:
+        return None
+    lugares, y_band, legenda_y = modulo_blocos.posicoes(lista, tarja)
+    itens = []
+    for b, (y, h) in zip(lista, lugares):
+        x0, y0 = _even(b["x"] * src_w), _even(b["y"] * src_h)
+        cw, ch = _even(min(b["w"] * src_w, src_w - x0)), _even(min(b["h"] * src_h, src_h - y0))
+        if min(cw, ch) < 16:
+            return None
+        encaixe = precisa_encaixe(cw, ch, VERTICAL_WIDTH, h)           # caixa de qualquer formato: aparece INTEIRA no bloco
+        ampliacao = round(min(VERTICAL_WIDTH / cw, h / ch) if encaixe else VERTICAL_WIDTH / cw, 2)
+        itens.append({"crop": (x0, y0, cw, ch), "h": h, "y": y, "encaixe": encaixe, "ampliacao": ampliacao})
+    return {"blocos": itens, "band_h": modulo_blocos.FAIXA_ALTURA if tarja else 0, "y_band": y_band,
+            "legenda_y": legenda_y, "ampliacao": max(i["ampliacao"] for i in itens)}
+
+
 def custom_geometry(src_w, src_h, layout):
     """Medidas do layout personalizado (mesmo formato do cam_geometry), ou None se não der."""
     if src_w <= 0 or src_h <= 0 or not layout:
         return None
+    if layout.get("blocos"):
+        return blocos_geometry(src_w, src_h, layout)
 
     def crop(box):
         x0, y0 = _even(box["x"] * src_w), _even(box["y"] * src_h)
@@ -4967,25 +5002,41 @@ def build_cam_cmd(input_path, output_path, ass_path, band_path, geo, effective_d
     band_h = geo.get("band_h", CAM_BAND_HEIGHT)
     animada = band_h > 0 and Path(band_path).suffix.lower() == ".mp4"     # tarja animada em loop (senão, a PNG vermelha)
     faixa = "[faixa]" if animada else "[1:v]"
-    primeiro, segundo = ("[cam]", "[game]") if geo["y_cam"] < geo["y_game"] else ("[game]", "[cam]")
-    ordem = f"{primeiro}{faixa}{segundo}" if band_h > 0 else f"{primeiro}{segundo}"
-    cam_extra = f",{CAM_SHARPEN}" if geo.get("ampliacao", 1) > CAM_SHARPEN_ABOVE else ""
-    graph = (
-        "[0:v]setpts=PTS-STARTPTS,split=2[a][b];"
-        + graph_bloco("[a]", "cam", w, geo["cam_h"],
-                      f"crop={geo['crop_w']}:{geo['crop_h']}:{geo['crop_x']}:{geo['crop_y']},",
-                      geo.get("cam_encaixe", False), ESPELHAR, cam_extra) + ";"
-        + graph_bloco("[b]", "game", w, geo["game_h"], game_src, geo.get("game_encaixe", False), ESPELHAR) + ";"
-        + (filtro_tarja("[1:v]", "faixa", band_h) + ";" if animada else "")
-        + f"{ordem}vstack=inputs={3 if band_h > 0 else 2}[canvas]"
-    )
+    if geo.get("blocos"):                     # de 1 a 4 caixas empilhadas (a tarja entre a 1ª e a 2ª)
+        n = len(geo["blocos"])
+        partes = ["[0:v]setpts=PTS-STARTPTS" + (f",split={n}" + "".join(f"[s{i}]" for i in range(n)) if n > 1 else "[s0]")]
+        for i, b in enumerate(geo["blocos"]):
+            bx, by, bw, bh = b["crop"]
+            extra = f",{CAM_SHARPEN}" if b["ampliacao"] > CAM_SHARPEN_ABOVE else ""
+            partes.append(graph_bloco(f"[s{i}]", f"b{i}", w, b["h"], f"crop={bw}:{bh}:{bx}:{by},", b["encaixe"], ESPELHAR, extra))
+        if animada:
+            partes.append(filtro_tarja("[1:v]", "faixa", band_h))
+        rotulos = [f"[b{i}]" for i in range(n)]
+        if band_h > 0:
+            rotulos.insert(1, faixa)
+        partes.append(f"{''.join(rotulos)}vstack=inputs={len(rotulos)}[canvas]" if len(rotulos) > 1 else f"{rotulos[0]}null[canvas]")
+        graph = ";".join(partes)
+        pos_legenda = geo["legenda_y"]
+    else:
+        primeiro, segundo = ("[cam]", "[game]") if geo["y_cam"] < geo["y_game"] else ("[game]", "[cam]")
+        ordem = f"{primeiro}{faixa}{segundo}" if band_h > 0 else f"{primeiro}{segundo}"
+        cam_extra = f",{CAM_SHARPEN}" if geo.get("ampliacao", 1) > CAM_SHARPEN_ABOVE else ""
+        graph = (
+            "[0:v]setpts=PTS-STARTPTS,split=2[a][b];"
+            + graph_bloco("[a]", "cam", w, geo["cam_h"],
+                          f"crop={geo['crop_w']}:{geo['crop_h']}:{geo['crop_x']}:{geo['crop_y']},",
+                          geo.get("cam_encaixe", False), ESPELHAR, cam_extra) + ";"
+            + graph_bloco("[b]", "game", w, geo["game_h"], game_src, geo.get("game_encaixe", False), ESPELHAR) + ";"
+            + (filtro_tarja("[1:v]", "faixa", band_h) + ";" if animada else "")
+            + f"{ordem}vstack=inputs={3 if band_h > 0 else 2}[canvas]"
+        )
+        pos_legenda = geo["y_band"] + (CAM_SUBTITLE_CENTER_Y if band_h > 0 else 0)
     label = "[canvas]"
 
     if ass_path and Path(ass_path).exists():
         # a legenda karaokê usa \pos fixo: é ele que precisa ir para dentro da faixa
         cam_ass = retarget_ass_for_fit(ass_path, TEMP_DIR / f"{Path(ass_path).stem}_cam.ass",
-                                       alignment="5", margin_v=0,
-                                       pos_y=geo["y_band"] + (CAM_SUBTITLE_CENTER_Y if band_h > 0 else 0))
+                                       alignment="5", margin_v=0, pos_y=pos_legenda)
         graph += f";{label}subtitles='{Path(cam_ass).as_posix().replace(':', chr(92) + ':')}'[withsubs]"
         label = "[withsubs]"
 
@@ -5044,7 +5095,10 @@ def process_cam_layout(input_path, output_path, webcam_pos, ass_path, hook_data,
             return to_fit("não foi possível desenhar a faixa vermelha")
     nome_faixa = "tarja animada" if Path(band_path).suffix.lower() == ".mp4" else "faixa vermelha"
 
-    if custom:
+    if custom and geo.get("blocos"):
+        print(f"   🎨 Layout de caixas '{custom.get('nome') or custom.get('slug')}': {len(geo['blocos'])} bloco(s) empilhado(s), "
+              f"{nome_faixa + ' com legenda' if geo['band_h'] else 'sem tarja'}, maior ampliação {geo['ampliacao']:.2f}x...")
+    elif custom:
         print(f"   🎨 Layout personalizado '{custom.get('nome') or custom.get('slug')}': câmera ampliada {geo['ampliacao']:.2f}x, "
               f"{nome_faixa} com legenda, gameplay na caixa escolhida...")
     else:
@@ -5989,7 +6043,12 @@ def normalize_edit_options(data):
         value = clean_hook_text(value)
         if value:
             opts[key] = value
-    if opts["layout"] == "empilhado":
+    if opts["layout"] == "empilhado" and data.get("blocos") is not None:      # de 1 a 4 caixas (o formato novo)
+        lay = normalize_saved_layout({"blocos": data["blocos"], "tarja": opts["tarja"]})
+        if lay is None:
+            return None
+        opts["blocos"] = lay["blocos"]
+    elif opts["layout"] == "empilhado":
         lay = normalize_saved_layout({"nome": data.get("nome_layout") or "", "cam": data.get("cam"), "game": data.get("game"),
                                       "cam_altura": data.get("cam_altura", CAM_TOP_HEIGHT),
                                       "ordem": data.get("ordem", "cam_primeiro"), "tarja": opts["tarja"]})
@@ -6531,7 +6590,8 @@ def render_edit(name):
         return False
 
     print(f"🎬 Renderizando de novo: {name}")
-    print(f"   Layout: {'câmera + gameplay (caixas)' if opts['layout'] == 'empilhado' else 'tela inteira'} | "
+    caixas = f"{len(opts['blocos'])} caixa(s) empilhada(s)" if opts.get("blocos") else "câmera + gameplay (caixas)"
+    print(f"   Layout: {caixas if opts['layout'] == 'empilhado' else 'tela inteira'} | "
           f"tarja: {'sim' if opts['tarja'] else 'não'} | legenda: {'sim' if opts['legenda'] else 'não'} | "
           f"resumo: {'sim' if opts['resumo'] else 'não'} | chamada final: {'sim' if opts['cta'] else 'não'} | "
           f"espelhado: {'sim' if opts['espelhar'] else 'não'} | fade no fim: {'sim' if opts['fade'] else 'não'}")
@@ -6592,8 +6652,11 @@ def render_edit(name):
             ass_path = None
 
     if opts["layout"] == "empilhado":
-        CUSTOM_LAYOUT = {"nome": "edição do corte", "slug": "edicao", "cam": opts["cam"], "game": opts["game"],
-                         "cam_altura": opts["cam_altura"], "ordem": opts["ordem"], "tarja": opts["tarja"]}
+        if opts.get("blocos"):
+            CUSTOM_LAYOUT = {"nome": "edição do corte", "slug": "edicao", "blocos": opts["blocos"], "tarja": opts["tarja"]}
+        else:
+            CUSTOM_LAYOUT = {"nome": "edição do corte", "slug": "edicao", "cam": opts["cam"], "game": opts["game"],
+                             "cam_altura": opts["cam_altura"], "ordem": opts["ordem"], "tarja": opts["tarja"]}
         os.environ["CORTES_LAYOUT"] = "custom"
     else:
         CUSTOM_LAYOUT = None
