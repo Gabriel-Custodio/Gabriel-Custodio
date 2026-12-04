@@ -35,7 +35,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+sys.path.append(str(Path(__file__).resolve().parent.parent))   # módulos puros da raiz do projeto (narração)
 import canais as modulo_canais
+import narracao as modulo_narracao
 from canais import PLATAFORMAS, RegistroCanais
 from lives import GerenteLives
 
@@ -46,7 +48,7 @@ PORTA_PADRAO = 8765
 MODOS = {"ia": "Narração por IA", "gameplay": "Gameplay / Streamer", "original": "Áudio original"}
 LAYOUTS = {"cam", "fit", "clipflow"}
 FUNDOS = {"blur", "black"}
-RECURSOS = ["edicao", "linha_do_tempo", "canais", "monitor_lives", "titulo_editavel", "video_longo", "videos_longos", "segundo_link", "descricao", "reedicao", "recriar", "fade"]      # o que este servidor sabe fazer; a página confere (servidor antigo + página nova = aviso)
+RECURSOS = ["edicao", "linha_do_tempo", "canais", "monitor_lives", "titulo_editavel", "video_longo", "videos_longos", "segundo_link", "descricao", "reedicao", "recriar", "fade", "narracao"]      # o que este servidor sabe fazer; a página confere (servidor antigo + página nova = aviso)
 RE_SLUG = re.compile(r"^[a-z0-9_-]{1,40}$")
 CAM_ALTURA_MIN, CAM_ALTURA_MAX, CAM_ALTURA_PADRAO = 300, 1100, 600
 ORDENS = ("cam_primeiro", "game_primeiro")
@@ -379,7 +381,17 @@ class Estado:
             if limpo is None:
                 raise ValueError("Caixas inválidas: confira a câmera, o gameplay e a altura dos blocos.")
             opcoes.update({"cam": limpo["cam"], "game": limpo["game"], "cam_altura": limpo["cam_altura"], "ordem": limpo["ordem"]})
+        opcoes.update(Estado._narracao_limpa(dados))
         return opcoes
+
+    @staticmethod
+    def _narracao_limpa(dados):
+        """Roteiro narrado e chamada final num ponto (as mesmas regras do gerar_cortes.py). Levanta ValueError."""
+        extra = modulo_narracao.normalizar(dados)
+        if extra is None:
+            raise ValueError("Narração inválida: confira os blocos do roteiro (até "
+                             f"{modulo_narracao.MAX_BLOCOS}) e o ponto da chamada final.")
+        return extra
 
     def iniciar_edicao(self, dados):
         """Renderiza de novo um corte a partir do bruto (processo gerar_cortes.py --renderizar). (job, erro)."""
@@ -504,6 +516,29 @@ class Estado:
         if limpos:
             return limpos
         raise ValueError("A IA não devolveu sugestões agora. Tente de novo em instantes.")
+
+    def sugerir_roteiro(self, nome, biblioteca="cortes"):
+        """Pede à IA (gerar_cortes.py --sugerir-roteiro) um roteiro de narração: [{inicio, texto}]. Levanta ValueError."""
+        longos = biblioteca == "longos"
+        caminho, nome = self._json_do_item(nome, biblioteca)
+        meta = ler_json(caminho)
+        if longos:
+            if not meta.get("momentos"):
+                raise ValueError("Este vídeo longo não tem os momentos guardados, então não dá para sugerir um roteiro.")
+        elif not str(meta.get("transcricao") or "").strip():
+            raise ValueError("Este corte não tem a transcrição guardada, então não dá para sugerir um roteiro.")
+        itens = self._consultar_ia("--sugerir-roteiro", nome, longos, "ROTEIRO_JSON=", "um roteiro")
+        limpos = []
+        for i in itens[:modulo_narracao.MAX_BLOCOS]:
+            if not isinstance(i, dict):
+                continue
+            texto = modulo_narracao.limpar_texto(i.get("texto"))
+            inicio = i.get("inicio", 0)
+            if texto and isinstance(inicio, (int, float)) and not isinstance(inicio, bool) and math.isfinite(inicio) and inicio >= 0:
+                limpos.append({"inicio": round(float(inicio), 3), "texto": texto})
+        if limpos:
+            return limpos
+        raise ValueError("A IA não devolveu um roteiro agora. Tente de novo em instantes.")
 
     def salvar_descricao(self, nome, texto, biblioteca="cortes"):
         """Guarda a descrição no .json do corte/vídeo (texto vazio apaga). Devolve o texto salvo. Levanta ValueError."""
@@ -649,6 +684,7 @@ class Estado:
             titulo = " ".join("".join(c for c in titulo if ord(c) >= 32 and ord(c) != 127).split())[:LONGO_TITULO_MAX].strip()
             if titulo:
                 opcoes["titulo"] = titulo
+        opcoes.update(Estado._narracao_limpa(dados))
         return opcoes
 
     def iniciar_edicao_longo(self, dados):
@@ -942,6 +978,12 @@ class Estado:
                     raise ValueError("Posição da webcam inválida.")
                 comando += ["--webcam", webcam]
                 params["webcam"] = webcam
+        if modo == "ia":                                           # som original na narração: substituir (padrão) ou abaixar
+            som = dados.get("narracao_audio", "substituir")
+            if som not in ("substituir", "abaixar"):
+                raise ValueError("Escolha se a narração substitui ou abaixa o som original.")
+            comando.append(f"--narracao-audio={som}")
+            params["narracao_audio"] = som
         for chave, flag in (("repetir", "--repetir"), ("importar_existentes", "--importar-existentes")):
             valor = dados.get(chave)
             if valor is not None and not isinstance(valor, bool):      # 1 == True em Python: exige bool de verdade
@@ -1240,6 +1282,12 @@ class Manipulador(BaseHTTPRequestHandler):
         if caminho in ("/api/cortes/descricoes", "/api/longos/descricoes"):
             try:
                 return self._json({"descricoes": self.estado.sugerir_descricoes(
+                    dados.get("nome"), "longos" if caminho.startswith("/api/longos") else "cortes")})
+            except ValueError as e:
+                return self._erro(400, str(e))
+        if caminho in ("/api/cortes/roteiro", "/api/longos/roteiro"):
+            try:
+                return self._json({"roteiro": self.estado.sugerir_roteiro(
                     dados.get("nome"), "longos" if caminho.startswith("/api/longos") else "cortes")})
             except ValueError as e:
                 return self._erro(400, str(e))

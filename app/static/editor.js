@@ -450,6 +450,7 @@ function edAbrir(corte, lib = "cortes") {
   $("ed-cta").checked = op ? op.cta : true;
   $("ed-fade").checked = !op || op.fade !== false;          // edições antigas (sem a opção) tinham fade
   $("ed-espelhar").checked = !!(op && op.espelhar);
+  NARR.abrir(op);
   ED.tarja = $("ed-tarja").checked;
   ED.manter = false;
   if (op && op.layout === "empilhado") {
@@ -486,6 +487,7 @@ function edAbrirLongo(v) {
   $("ed-cta").checked = op ? op.cta : true;
   $("ed-fade").checked = !op || op.fade !== false;
   $("ed-espelhar").checked = !!(op && op.espelhar);
+  NARR.abrir(op);
   $("ed-renderizar").disabled = false;
   edRecImg.removeAttribute("src");
   ED.rec = op && op.recorte ? { ...op.recorte } : { ...ED_REC_PADRAO };
@@ -637,7 +639,7 @@ function edOpcoes() {
     if (aparado) lo.trechos = aparado;
     const t = $("ed-titulo").value.trim();
     if (t && t !== ED.tituloInicial) lo.titulo = t;
-    return lo;
+    return Object.assign(lo, NARR.opcoes());
   }
   const o = { layout: edLayout(), tarja: $("ed-tarja").checked, legenda: $("ed-legenda").checked,
               resumo: $("ed-resumo").checked, cta: $("ed-cta").checked, fade: $("ed-fade").checked, espelhar: $("ed-espelhar").checked };
@@ -649,7 +651,7 @@ function edOpcoes() {
   const titulo = $("ed-titulo").value.trim(), pergunta = $("ed-pergunta").value.trim();
   if (titulo && titulo !== ED.tituloInicial) o.titulo = titulo;                // só manda o que o usuário mudou
   if (pergunta && pergunta !== ED.perguntaInicial) o.pergunta = pergunta;
-  return o;
+  return Object.assign(o, NARR.opcoes());
 }
 
 $("ed-renderizar").addEventListener("click", async () => {
@@ -657,9 +659,11 @@ $("ed-renderizar").addEventListener("click", async () => {
   if (!TLUI.pronto()) { edErro("Espere o vídeo carregar."); return; }
   if (!edLongo() && edLayout() === "empilhado" && !edImgOk()) { edErro("Espere o quadro carregar."); return; }
   if (edLongo() && $("ed-rec-usar").checked && !edRecImgOk()) { edErro("Espere o quadro do recorte carregar (ou clique em Usar este quadro)."); return; }
+  let opcoes;
+  try { opcoes = edOpcoes(); } catch (e) { edErro(e.message); return; }
   $("ed-renderizar").disabled = true;
   try {
-    await post(edApi("editar"), { nome: ED.corte.nome, opcoes: edOpcoes() });
+    await post(edApi("editar"), { nome: ED.corte.nome, opcoes });
   } catch (e) {
     edErro(e.message);
     $("ed-renderizar").disabled = false;

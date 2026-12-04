@@ -265,6 +265,14 @@ input[type="text"], input[type="number"], input[type="date"], select {
 .ed-momentos li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border: 1px solid var(--borda); border-radius: 6px; padding: 6px 10px; }
 .ed-momentos li.excluido { opacity: .6; background: repeating-linear-gradient(45deg, transparent, transparent 8px, rgba(217, 30, 24, .08) 8px, rgba(217, 30, 24, .08) 16px); }
 .ed-momentos .btn { padding: 4px 10px; font-size: 13px; }
+.ed-narr-audio, .ed-narr-cta { display: grid; gap: 4px; margin: 6px 0; }
+.ed-narr-lista { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.ed-narr-lista li { border: 1px solid var(--borda); border-radius: 6px; padding: 8px 10px; display: grid; gap: 6px; }
+.ed-narr-topo, .ed-narr-tempo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ed-narr-topo .btn, .ed-narr-tempo .btn { padding: 4px 10px; font-size: 13px; }
+.ed-narr-lista textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+.ed-narr-info { margin: 0; }
+.ed-narr-sub { margin: 14px 0 4px; font-size: 14px; }
 .ed-mom-txt { flex: 1; min-width: 160px; overflow-wrap: anywhere; font-size: 13px; }
 .ed-momentos li.excluido .ed-mom-txt { text-decoration: line-through; }
 .lv-longo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-top: 1px dashed var(--borda); padding-top: 8px; }

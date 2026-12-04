@@ -75,6 +75,7 @@ function alternarOpcoes() {
   $("opcoes-gameplay").hidden = modo !== "gameplay";
   $("campo-streamer").hidden = modo !== "gameplay";
   $("aviso-bruto").hidden = modo !== "gameplay";
+  $("opcoes-ia").hidden = modo !== "ia";
   alternarLongo();
 }
 
@@ -177,6 +178,7 @@ $("form-gerar").addEventListener("submit", async (ev) => {
     }
     corpo.streamer = String(f.get("streamer") || "").trim();
   }
+  if (modo === "ia") corpo.narracao_audio = f.get("narracao_audio") || "substituir";
   try {
     await post("/api/executar", corpo);
   } catch (e) {
@@ -260,7 +262,7 @@ function montarCorte(c) {
     if (c.editavel === undefined) {
       alert("O servidor da interface está desatualizado. Feche a janela preta do interface.bat e abra o interface.bat de novo.");
     } else if (c.modo === "ia") {
-      alert("Cortes do modo Narração por IA não podem ser editados: a voz é gerada junto com o corte.\n\nGere o corte no modo Áudio original ou Gameplay / Streamer para poder editá-lo.");
+      alert("Este corte de Narração por IA foi gerado antes da narração editável (a voz acelerava o vídeo), então não tem a versão bruta.\n\nGere o corte de novo no modo Narração por IA para poder editá-lo.");
     } else {
       alert("Este corte não tem a versão bruta guardada (foi gerado antes do menu Editar, ou com CORTES_GAMEPLAY_BRUTO=0).\n\nGere o corte de novo, no modo Áudio original ou Gameplay / Streamer, para poder editá-lo.");
     }
@@ -335,7 +337,7 @@ $("btn-pasta").addEventListener("click", async () => {
   try {
     const estado = await api("/api/estado");
     mostrarPrerequisitos(estado.prerequisitos);
-    $("aviso-versao").hidden = Array.isArray(estado.recursos) && estado.recursos.includes("edicao") && estado.recursos.includes("linha_do_tempo") && estado.recursos.includes("canais") && estado.recursos.includes("monitor_lives") && estado.recursos.includes("titulo_editavel") && estado.recursos.includes("video_longo") && estado.recursos.includes("videos_longos") && estado.recursos.includes("segundo_link") && estado.recursos.includes("descricao") && estado.recursos.includes("reedicao") && estado.recursos.includes("recriar") && estado.recursos.includes("fade");
+    $("aviso-versao").hidden = Array.isArray(estado.recursos) && estado.recursos.includes("edicao") && estado.recursos.includes("linha_do_tempo") && estado.recursos.includes("canais") && estado.recursos.includes("monitor_lives") && estado.recursos.includes("titulo_editavel") && estado.recursos.includes("video_longo") && estado.recursos.includes("videos_longos") && estado.recursos.includes("segundo_link") && estado.recursos.includes("descricao") && estado.recursos.includes("reedicao") && estado.recursos.includes("recriar") && estado.recursos.includes("fade") && estado.recursos.includes("narracao");
     atualizarEstadoJob(estado.job);
     if (estado.job && estado.job.estado === "rodando") iniciarConsulta();
     else if (estado.job) consultarLog();

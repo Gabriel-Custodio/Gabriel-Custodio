@@ -128,11 +128,14 @@ class TestBrutoDoModoOriginal(Base):
 
 
 class TestNarracaoIA(Base):
-    def test_com_narracao_ia_nao_guarda_bruto(self):
+    def test_modo_antigo_da_narracao_ia_nao_guarda_bruto(self):
+        """NARRACAO_IA_EDITAVEL=False: o modo antigo (a voz acelera o vídeo) continua sem bruto. O modo novo, editável,
+        está em test_narracao_ia.py."""
         async def tts(texto, caminho):
             Path(caminho).write_bytes(b"mp3")
             return True, 30.0, [{"word": "x"}]
-        with mock.patch.object(g, "generate_viral_script", return_value="roteiro de teste"), \
+        with mock.patch.object(g, "NARRACAO_IA_EDITAVEL", False), \
+                mock.patch.object(g, "generate_viral_script", return_value="roteiro de teste"), \
                 mock.patch.object(g, "get_groq_key", return_value=None), \
                 mock.patch.object(g, "generate_tts_audio", side_effect=tts), \
                 mock.patch.object(g, "create_ass_subtitle_from_tts_events", return_value=False):
@@ -184,7 +187,7 @@ class TestTela(unittest.TestCase):
     def test_mensagens_do_botao_editar(self):
         js = (RAIZ / "app" / "static" / "app.js").read_text(encoding="utf-8")
         self.assertNotIn("Só os cortes do modo Gameplay / Streamer podem ser editados", js)
-        self.assertIn("Cortes do modo Narração por IA não podem ser editados", js)
+        self.assertIn("gerado antes da narração editável", js)
         self.assertIn('c.modo === "ia"', js)
         self.assertIn("modo Áudio original ou Gameplay / Streamer", js)
 

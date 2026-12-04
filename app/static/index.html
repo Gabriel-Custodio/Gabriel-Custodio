@@ -44,9 +44,16 @@
           <label class="opcao"><input type="radio" name="modo" value="gameplay" checked>
             <span><strong>Gameplay / Streamer</strong><small>Áudio original da live, cortes espalhados pelo vídeo todo.</small></span></label>
           <label class="opcao"><input type="radio" name="modo" value="ia">
-            <span><strong>Narração por IA</strong><small>Reescreve o trecho e narra com voz sintética (pt-BR).</small></span></label>
+            <span><strong>Narração por IA</strong><small>A IA escreve um roteiro do trecho e uma voz sintética (pt-BR) narra; o corte pode ser editado depois.</small></span></label>
           <label class="opcao"><input type="radio" name="modo" value="original">
             <span><strong>Áudio original</strong><small>Vídeo comum com fala: mantém o áudio e legenda o trecho.</small></span></label>
+        </fieldset>
+
+        <fieldset id="opcoes-ia" class="campo" hidden>
+          <legend>Som original durante a narração</legend>
+          <label class="inline"><input type="radio" name="narracao_audio" value="substituir" checked> Substituir (fica só a voz da narração)</label>
+          <label class="inline"><input type="radio" name="narracao_audio" value="abaixar"> Abaixar (o som do vídeo continua baixinho enquanto a voz fala)</label>
+          <p class="ajuda">O vídeo fica no tempo real e o roteiro é do tamanho do corte. Depois, em Cortes prontos &gt; Editar, dá para trocar o texto, o ponto em que a voz começa e o modo do som.</p>
         </fieldset>
 
         <div id="opcoes-gameplay" class="grade-campos">
@@ -530,6 +537,34 @@
       <label class="inline caixa"><input type="checkbox" id="ed-espelhar"> Espelhar o vídeo (inverte direita e esquerda; a legenda, a tarja e os textos que a gente coloca continuam normais, mas qualquer texto que apareça no jogo fica ao contrário)</label>
     </div>
 
+    <div class="dlg-bloco" id="ed-bloco-narracao">
+      <h3>3. Narração e chamada final</h3>
+      <p class="ajuda">Escreva o que a voz da IA vai falar e em que ponto do vídeo ela começa (o tempo do player acima), ou peça à IA um roteiro baseado na fala do vídeo e ajuste o texto. A legenda da narração entra no lugar da fala original enquanto a voz fala.</p>
+      <div class="ed-narr-audio" role="radiogroup" aria-label="Som original durante a narração">
+        <label class="inline"><input type="radio" name="ed-narr-audio" value="abaixar" checked> Abaixar o som original enquanto a voz fala</label>
+        <label class="inline"><input type="radio" name="ed-narr-audio" value="substituir"> Substituir o som original (o vídeo inteiro fica só com a narração)</label>
+      </div>
+      <ol id="ed-narr-lista" class="ed-narr-lista" aria-label="Blocos da narração"></ol>
+      <div class="acoes-form">
+        <button type="button" id="ed-narr-add" class="btn">+ Narração no ponto do player</button>
+        <button type="button" id="ed-narr-ia" class="btn">IA escreve um roteiro</button>
+        <span id="ed-narr-estado" class="selo" role="status" hidden></span>
+      </div>
+      <p id="ed-narr-erro" class="erro" role="alert" hidden></p>
+      <h4 class="ed-narr-sub">Onde entra a chamada final</h4>
+      <div class="ed-narr-cta" role="radiogroup" aria-label="Onde entra a chamada final">
+        <label class="inline"><input type="radio" name="ed-cta-modo" value="fim" checked> No fim do vídeo (o último quadro fica parado enquanto a voz fala)</label>
+        <label class="inline"><input type="radio" name="ed-cta-modo" value="ponto"> Num ponto do vídeo (a voz fala por cima e o som original abaixa)</label>
+      </div>
+      <div id="ed-cta-ponto" class="ed-narr-tempo" hidden>
+        <label for="ed-cta-inicio">Começa em</label>
+        <input type="text" id="ed-cta-inicio" inputmode="decimal" size="8" placeholder="00:00.0">
+        <button type="button" id="ed-cta-player" class="btn">Usar o ponto do player</button>
+        <button type="button" id="ed-cta-ir" class="btn">Ir</button>
+      </div>
+      <p id="ed-cta-aviso" class="ajuda" hidden>Ligue “Chamada final” acima para escolher onde ela entra.</p>
+    </div>
+
     <div class="dlg-bloco">
       <div class="acoes-form">
         <button type="button" id="ed-renderizar" class="btn primario">Renderizar de novo</button>
@@ -547,6 +582,7 @@
   <script src="/static/timeline-logica.js"></script>
   <script src="/static/timeline.js"></script>
   <script src="/static/editor.js"></script>
+  <script src="/static/narracao.js"></script>
   <script src="/static/lives.js"></script>
   <script src="/static/longos.js"></script>
   <script src="/static/recriar.js"></script>

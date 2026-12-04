@@ -3155,6 +3155,68 @@ def guardar_bruto_original(segment_path, output_path, clip, segments):
     return extra
 
 
+NARRACAO_IA_EDITAVEL = True     # modo Narração por IA: vídeo no tempo real + voz por cima, editável (False = o modo antigo, que acelera o vídeo)
+NARRACAO_AUDIO = "substituir"   # som original no modo Narração por IA: "substituir" (só a voz) ou "abaixar" (--narracao-audio)
+
+
+def roteiro_do_corte_ia(clip):
+    """Roteiro da narração por IA de um corte, já do tamanho que cabe nele (a voz não acelera nem estica o vídeo)."""
+    import recriar
+    texto = None
+    api_key = get_groq_key()
+    if api_key:
+        print(f"🧠 Escrevendo o roteiro da narração com IA ({get_text_model()})...")
+        texto = generate_viral_script_ai(clip.get('text', ''), clip['duration'], api_key)
+        if not texto:
+            print("⚠️  IA indisponível, usando o roteiro por regras...")
+    if not texto:
+        texto = generate_viral_script(clip.get('text', ''), clip['duration'])
+    import narracao
+    texto = narracao.limpar_texto(texto)
+    return recriar.cortar_texto(texto, recriar.limite_palavras(clip['duration'])) if texto else ""
+
+
+def narrar_corte_ia(clip, segments, clip_num):
+    """Gera o roteiro e a voz da narração por IA de um corte, no tamanho dele. None se não deu (o corte sai com o áudio original).
+
+    Devolve {"texto", "prep" (de preparar_narracao), "legenda" (segmentos já misturados, relativos ao início do corte)}.
+    """
+    import narracao
+    import recriar
+    texto = roteiro_do_corte_ia(clip)
+    if len(texto.split()) < 3:
+        return None
+    print(f"📝 Roteiro ({len(texto.split())} palavras): {texto[:150]}...")
+    duracao = float(clip['duration'])
+    opts = {"narracoes": [{"texto": texto, "inicio": 0.0}], "audio_original": NARRACAO_AUDIO}
+    prep, erro = preparar_narracao(opts, None, duracao, f"corte_ia_{clip_num}")
+    if prep and prep["vozes"] and prep["vozes"][0]["cortado"]:       # a voz passou do fim do corte: encurta e fala de novo
+        voz = prep["vozes"][0]
+        _apagar_arquivos(prep["arquivos"])
+        fracao = 0.95 * max(duracao - narracao.SOBRA_FIM_S, 1.0) / max(voz["dur"], 0.01)
+        texto = recriar.encurtar(texto, fracao)
+        print(f"   ✂️  Roteiro encurtado para caber no corte ({len(texto.split())} palavras).")
+        opts["narracoes"][0]["texto"] = texto
+        prep, erro = preparar_narracao(opts, None, duracao, f"corte_ia_{clip_num}")
+    if erro or not prep or not prep["vozes"]:
+        if prep:
+            _apagar_arquivos(prep["arquivos"])
+        print(f"⚠️  {erro or 'A voz da narração não saiu.'}")
+        return None
+    originais = relative_segments(segments, clip['start'], clip['end'])
+    legenda = narracao.mesclar_legendas(originais, prep["segmentos"], prep["janelas"], prep["modo"] == "substituir")
+    return {"texto": texto, "prep": prep, "legenda": legenda}
+
+
+def edicao_do_corte_ia(narracao_ia):
+    """Campos do .json de um corte com narração por IA: as opções que reabrem no Editar (tela inteira + o roteiro num bloco)."""
+    prep = narracao_ia["prep"]
+    opcoes = {"layout": "inteiro", "tarja": True, "legenda": True, "resumo": False, "cta": False, "fade": True, "espelhar": False,
+              "narracoes": [{"texto": narracao_ia["texto"], "inicio": 0.0}], "audio_original": prep["modo"]}
+    return {"edicao": {"estado": "renderizado", "opcoes": opcoes, "em": datetime.now().isoformat()},
+            "narracao": info_da_narracao(prep), "roteiro_ia": narracao_ia["texto"]}
+
+
 def cut_and_export_vertical(video_path, clip, segments, output_path, clip_num, audio_mode="original", webcam_pos=None, groq_api_key=None):
     """Corta vídeo usando layout ClipFlow 3 camadas (1080x1920) para TODOS os modos."""
     print(f"\n🎬 Processando corte {clip_num}: {clip['start']:.1f}s - {clip['end']:.1f}s ({clip['duration']:.1f}s) [Modo: {audio_mode}]")
@@ -3190,7 +3252,16 @@ def cut_and_export_vertical(video_path, clip, segments, output_path, clip_num, a
             "nota": 75
         }
 
-    if audio_mode == "ia":
+    narracao_ia = None
+    if audio_mode == "ia" and NARRACAO_IA_EDITAVEL:
+        # Narração por IA editável: o vídeo fica no tempo real (sem acelerar nem desacelerar), a voz lê um roteiro do
+        # tamanho do corte e o som original abaixa ou sai (NARRACAO_AUDIO). O bruto é guardado e o corte abre no Editar
+        # com o roteiro num bloco de narração, para ajustar o texto, o ponto e o modo do som.
+        narracao_ia = narrar_corte_ia(clip, segments, clip_num)
+        if narracao_ia is None:
+            print("⚠️  A narração por IA não saiu: este corte usa o áudio original.")
+        audio_mode = "original"
+    elif audio_mode == "ia":
         print(f"🤖 Gerando roteiro viral e narração com edge-tts ({TTS_VOICE})...")
 
         api_key = get_groq_key()
@@ -3226,7 +3297,12 @@ def cut_and_export_vertical(video_path, clip, segments, output_path, clip_num, a
                 print("⚠️  Falha ao criar legendas sincronizadas com WordBoundary")
                 ass_path = None
 
-    if audio_mode == "original":
+    if audio_mode == "original" and narracao_ia:
+        ass_path = TEMP_DIR / f"clip_{clip_num}_subs.ass"
+        if not create_karaoke_ass_subtitle(narracao_ia["legenda"], 0.0, clip['duration'], clip['duration'], ass_path):
+            print("⚠️  Falha ao criar a legenda da narração, exportando sem...")
+            ass_path = None
+    elif audio_mode == "original":
         ass_path = TEMP_DIR / f"clip_{clip_num}_subs.ass"
         if not create_karaoke_ass_subtitle(segments, clip['start'], clip['end'], clip['duration'], ass_path):
             print("⚠️  Falha ao criar legendas karaokê, exportando sem...")
@@ -3252,9 +3328,21 @@ def cut_and_export_vertical(video_path, clip, segments, output_path, clip_num, a
         print(f"   ❌ Falha no layout ClipFlow, tentando fallback simplificado...")
         ok = cut_simple_vertical(video_path, clip, segments, ass_path, output_path, clip_num, audio_mode, tts_audio_path, final_duration)
 
+    if ok and narracao_ia:
+        narrou = aplicar_narracao(output_path, narracao_ia["prep"], FADE_CORTE_S)
+        _apagar_arquivos(narracao_ia["prep"]["arquivos"])
+        if not narrou:                       # sem a voz, a legenda da narração não faz sentido: o corte não sai
+            print("   ❌ Não consegui colocar a narração neste corte.")
+            _apagar_arquivos([output_path])
+            ok = False
+    elif narracao_ia:
+        _apagar_arquivos(narracao_ia["prep"]["arquivos"])
+
     extra = None
     if ok and use_temp_segment and audio_mode == "original" and temp_segment_path.exists():
-        extra = guardar_bruto_original(temp_segment_path, output_path, clip, segments)   # com narração IA a voz é outra: não edita
+        extra = guardar_bruto_original(temp_segment_path, output_path, clip, segments)
+        if extra is not None and narracao_ia:
+            extra.update(edicao_do_corte_ia(narracao_ia))
 
     if use_temp_segment and temp_segment_path.exists():
         try:
@@ -3263,7 +3351,7 @@ def cut_and_export_vertical(video_path, clip, segments, output_path, clip_num, a
             pass
 
     if ok:
-        save_clip_metadata(output_path, clip, hook_data, audio_mode, extra)
+        save_clip_metadata(output_path, clip, hook_data, "ia" if narracao_ia else audio_mode, extra)
         if success:
             print(f"✅ Corte salvo: {output_path}")
     return ok
@@ -5908,6 +5996,11 @@ def normalize_edit_options(data):
         if lay is None:
             return None
         opts.update({"cam": lay["cam"], "game": lay["game"], "cam_altura": lay["cam_altura"], "ordem": lay["ordem"]})
+    import narracao                                         # roteiro narrado e chamada final num ponto do vídeo
+    extra = narracao.normalizar(data)
+    if extra is None:
+        return None
+    opts.update(extra)
     return opts
 
 
@@ -6152,6 +6245,120 @@ def suggest_descriptions_for_clip(name, biblioteca="cortes"):
     return True
 
 
+ROTEIRO_PALAVRAS_MOMENTO = 22     # cada bloco do roteiro de um vídeo longo apresenta um momento em 1 ou 2 frases
+
+
+def suggest_script(text, duracao, api_key, titulo="", streamer=None):
+    """Roteiro de narração para um corte (um bloco, do tamanho do corte), escrito SÓ com a fala dele. "" se a IA não respondeu."""
+    import narracao
+    import recriar
+    text = (text or "").strip()
+    if not text or not api_key:
+        return ""
+    limite = recriar.limite_palavras(max(float(duracao) * 0.9, 3.0))
+    nome = f"Streamer (pode citar este nome, nenhum outro): {streamer}\n" if streamer else ""
+    tit = f'Título do corte: "{titulo}"\n' if titulo else ""
+    prompt = (
+        "Você é narrador de vídeos curtos (Shorts, Reels, TikTok) sobre lives e gameplay. Escreva o ROTEIRO de uma narração "
+        f"em português do Brasil para um corte de {float(duracao):.0f} segundos, com no máximo {limite} palavras, contando com "
+        "as suas palavras o que acontece no trecho, num tom animado e natural, para ser lido por uma voz.\n\n"
+        f"{tit}{nome}TRANSCRIÇÃO DA FALA DO TRECHO:\n{text[:2400]}\n\n"
+        'Responda APENAS com JSON válido: {"roteiro": "texto da narração"}\n\n'
+        "Regras:\n"
+        "- Baseie-se SOMENTE na transcrição. NÃO invente fatos, nomes, jogos nem acontecimentos.\n"
+        "- Sem emojis, sem hashtags, sem marcações; frases curtas, fáceis de falar."
+    )
+    answer = groq_chat_with_fallback([{"role": "user", "content": prompt}], api_key, get_text_models_to_try,
+                                     max_tokens=700, temperature=0.8)
+    data = extract_json(answer) if answer else None
+    texto = data.get("roteiro") if isinstance(data, dict) else None
+    texto = narracao.limpar_texto(texto) if isinstance(texto, str) else ""
+    return recriar.cortar_texto(texto, limite) if len(texto.split()) >= 3 else ""
+
+
+def suggest_long_script(momentos, api_key, tema=""):
+    """Roteiro de um vídeo longo: um bloco curto no começo de cada momento (máx. narracao.MAX_BLOCOS). [] se a IA não respondeu."""
+    import narracao
+    import recriar
+    itens = []
+    for m in momentos or []:
+        try:
+            inicio = float(m["inicio"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if str(m.get("titulo") or "").strip():
+            itens.append({"n": len(itens) + 1, "inicio": inicio, "titulo": str(m["titulo"]).strip(), "motivo": str(m.get("motivo") or "").strip()})
+        if len(itens) >= narracao.MAX_BLOCOS:
+            break
+    if not itens or not api_key:
+        return []
+    linhas = "\n".join(f"{i['n']}. {i['titulo']}" + (f" ({i['motivo']})" if i["motivo"] else "") for i in itens)
+    prompt = (
+        "Você é narrador de vídeos de MELHORES MOMENTOS de lives/gameplay no YouTube. Para cada momento abaixo, escreva uma "
+        f"narração curta (1 ou 2 frases, no máximo {ROTEIRO_PALAVRAS_MOMENTO} palavras) que apresenta o momento, para ser lida "
+        "por uma voz no começo dele, em português do Brasil, tom animado e natural.\n\n"
+        + (f"Tema do vídeo: {tema}\n" if tema else "") + f"MOMENTOS:\n{linhas}\n\n"
+        'Responda APENAS com JSON válido, uma lista: [{"n": 1, "texto": "narração do momento 1"}]\n\n'
+        "Regras:\n- Baseie-se SOMENTE nos momentos listados. NÃO invente fatos, nomes, jogos nem acontecimentos.\n"
+        "- Sem emojis, sem hashtags, sem marcações."
+    )
+    answer = groq_chat_with_fallback([{"role": "user", "content": prompt}], api_key, get_text_models_to_try,
+                                     max_tokens=1500, temperature=0.8)
+    data = extract_json(answer) if answer else None
+    if not isinstance(data, list):
+        return []
+    por_n = {i["n"]: i for i in itens}
+    out, usados = [], set()
+    for d in data:
+        if not isinstance(d, dict) or d.get("n") not in por_n or d["n"] in usados or not isinstance(d.get("texto"), str):
+            continue
+        texto = recriar.cortar_texto(narracao.limpar_texto(d["texto"]), ROTEIRO_PALAVRAS_MOMENTO)
+        if len(texto.split()) >= 3:
+            usados.add(d["n"])
+            out.append({"inicio": round(por_n[d["n"]]["inicio"], 3), "texto": texto})
+    return sorted(out, key=lambda b: b["inicio"])
+
+
+def suggest_script_for_clip(name, biblioteca="cortes"):
+    """--sugerir-roteiro: imprime 'ROTEIRO_JSON=[{inicio, texto}]' (inicio no tempo do bruto). True se deu certo."""
+    name = Path(str(name)).name
+    if not name.lower().endswith(".mp4") or name.startswith((".", "_")):
+        print(f"❌ Nome de arquivo inválido: {name!r}")
+        return False
+    longo = biblioteca == "longos"
+    pasta = Path("videos_longos") if longo else OUTPUT_DIR
+    try:
+        meta = json.loads((pasta / name).with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = None
+    if not isinstance(meta, dict):
+        print("❌ Não encontrei os dados deste vídeo (.json); não dá para sugerir um roteiro.")
+        return False
+    if longo and not meta.get("momentos"):
+        print("❌ Este vídeo longo não tem os momentos guardados; não dá para sugerir um roteiro.")
+        return False
+    if not longo and not str(meta.get("transcricao") or "").strip():
+        print("❌ Este corte não tem a transcrição guardada; não dá para sugerir um roteiro.")
+        return False
+    load_env_file()
+    api_key = get_groq_key()
+    if not api_key:
+        print("❌ Sem GROQ_API_KEY no .env: não dá para sugerir um roteiro.")
+        return False
+    if longo:
+        blocos = suggest_long_script(meta["momentos"], api_key, str(meta.get("tema") or ""))
+    else:
+        duracao = float(meta.get("clip_duration") or 0) or get_video_duration(OUTPUT_DIR / BRUTOS_DIR_NAME / name) or 30.0
+        texto = suggest_script(str(meta["transcricao"]), duracao, api_key, str(meta.get("titulo_gancho") or ""),
+                               meta.get("streamer") or None)
+        blocos = [{"inicio": 0.0, "texto": texto}] if texto else []
+    if not blocos:
+        print("❌ A IA não devolveu um roteiro agora (limite ou instabilidade). Tente de novo em instantes.")
+        return False
+    print("ROTEIRO_JSON=" + json.dumps(blocos, ensure_ascii=False))
+    return True
+
+
 def _manter_descricao(meta_path, meta):
     """A descrição é salva pela interface a qualquer momento (sem renderizar): a renderização não pode apagar nem
     desfazer uma descrição salva ENQUANTO ela rodava."""
@@ -6164,6 +6371,136 @@ def _manter_descricao(meta_path, meta):
             meta["descricao"] = atual["descricao"]
         else:
             meta.pop("descricao", None)
+
+
+FADE_CORTE_S = 1.5               # duração do fade de áudio no fim de um corte (o mesmo de filtro_fade_audio)
+
+
+def _apagar_arquivos(caminhos):
+    for p in caminhos or []:
+        try:
+            Path(p).unlink()
+        except OSError:
+            pass
+
+
+def preparar_narracao(opts, trechos, duracao, stem):
+    """Gera a voz de cada bloco do roteiro (e da chamada final num ponto do vídeo), ANTES de renderizar (a legenda dela
+    entra junto). Devolve (prep, erro): prep None = nada a narrar; erro = texto do motivo (a edição não segue).
+
+    prep = {"vozes": [{texto, inicio, fim, arquivo, cta?}] (no tempo do vídeo aparado), "segmentos": legenda da voz,
+            "janelas": [(ini, fim)], "modo": "abaixar"|"substituir", "arquivos": [...], "cta": dict|None, "cta_motivo"}
+    """
+    import narracao
+    import recriar
+    pedidos = []
+    for i, b in enumerate(opts.get("narracoes") or [], 1):
+        inicio = narracao.tempo_editado(b["inicio"], trechos)
+        if inicio is None:
+            print(f"   ⚠️  Narração {i}: começa depois do último trecho mantido da linha do tempo; fica de fora.")
+            continue
+        pedidos.append({"n": i, "texto": b["texto"], "inicio": inicio})
+    cta_ponto = bool(opts.get("cta")) and opts.get("cta_modo") == "ponto"
+    if cta_ponto:
+        pedidos.append({"n": 0, "cta": True, "texto": cta_text(), "inicio": narracao.tempo_editado(opts["cta_inicio"], trechos)})
+    if not pedidos:
+        return None, None
+    arquivos, vozes, cta_motivo = [], [], None
+    print(f"   🎙️  Narração: gerando a voz de {len(pedidos)} bloco(s)...")
+    for k, p in enumerate(pedidos):
+        caminho = TEMP_DIR / f"narracao_{stem}_{k}.mp3"
+        arquivos.append(caminho)
+        ok, dur, eventos = _speak_summary(p["texto"], caminho, TTS_RATE)
+        if not ok or dur <= 0:
+            if p.get("cta"):
+                cta_motivo = "não saiu a narração da chamada"
+                print("   ⚠️  Chamada final no ponto: a voz não saiu; o vídeo sai sem a chamada.")
+                continue
+            _apagar_arquivos(arquivos)
+            return None, f"Não consegui gerar a voz da narração {p['n']} (confira a internet: a voz vem do edge-tts)."
+        if p["inicio"] is None:                       # ponto da chamada numa parte cortada no fim: ela termina com o vídeo
+            p["inicio"] = max(0.0, duracao - dur - 0.3)
+        p.update({"arquivo": caminho, "dur": dur, "eventos": eventos})
+        vozes.append(p)
+    posicionadas = narracao.posicionar(vozes, duracao)
+    entraram = {p["arquivo"] for p in posicionadas}
+    for v in vozes:
+        if v["arquivo"] not in entraram:
+            rotulo = "Chamada final no ponto" if v.get("cta") else f"Narração {v['n']}"
+            print(f"   ⚠️  {rotulo}: começaria no fim do vídeo; fica de fora.")
+            if v.get("cta"):
+                cta_motivo = "o ponto da chamada fica no fim do vídeo"
+    segmentos = []
+    for v in posicionadas:
+        rotulo = "Chamada" if v.get("cta") else f"Narração {v['n']}"
+        if v["empurrado"]:
+            print(f"   ℹ️  {rotulo}: começa em {v['inicio']:.1f}s para não falar junto com a anterior.")
+        if v["cortado"]:
+            print(f"   ⚠️  {rotulo}: a voz passa do fim do vídeo e foi cortada no fim (encurte o texto).")
+        palavras = recriar.palavras_com_tempo(v["texto"], v["eventos"], v["dur"])
+        segmentos += narracao.legenda_da_voz(recriar.segmentos_da_narracao(palavras, v["inicio"], atraso_s=0.0), v["fim"])
+    cta = next(({"texto": v["texto"], "voz": TTS_VOICE, "duracao_s": 0, "no_ponto_s": v["inicio"], "juncao": "por cima"}
+                for v in posicionadas if v.get("cta")), None)
+    if cta_ponto and cta is None and cta_motivo is None:
+        cta_motivo = "a chamada ficou de fora"
+    return {"vozes": [{"texto": v["texto"], "inicio": v["inicio"], "fim": v["fim"], "arquivo": v["arquivo"], "n": v["n"],
+                       "dur": v["dur"], "cortado": v["cortado"], **({"cta": True} if v.get("cta") else {})} for v in posicionadas],
+            "segmentos": segmentos, "janelas": [(v["inicio"], v["fim"]) for v in posicionadas],
+            "modo": opts.get("audio_original", narracao.AUDIO_PADRAO) if opts.get("narracoes") else narracao.AUDIO_PADRAO,
+            "arquivos": arquivos, "cta": cta, "cta_motivo": cta_motivo}, None
+
+
+def aplicar_narracao(video_path, prep, fade_s=None):
+    """Mistura as vozes da narração no vídeo já renderizado (o vídeo é copiado, só o áudio é refeito). True se deu certo.
+
+    Modo "abaixar": o som original cai para 20% enquanto a voz fala; "substituir": o som original sai do vídeo inteiro.
+    """
+    import narracao
+    video_path = Path(video_path)
+    if not prep or not prep["vozes"]:
+        return True
+    duracao = get_video_duration(video_path)
+    if duracao <= 0:
+        print("   ❌ Narração: não consegui ler a duração do vídeo.")
+        return False
+    info = probe_stream_info(video_path)
+    entradas = ["-i", str(video_path)]
+    for v in prep["vozes"]:
+        entradas += ["-i", str(v["arquivo"])]
+    original = "0:a"
+    if not info["has_audio"]:                          # vídeo sem som: a voz entra sobre um silêncio do tamanho do vídeo
+        entradas += ["-f", "lavfi", "-t", f"{duracao:.3f}", "-i", f"anullsrc=r={info['sample_rate']}:cl=stereo"]
+        original = f"{len(prep['vozes']) + 1}:a"
+    grafo = narracao.filtro_mistura(prep["vozes"], prep["modo"], duracao, info["sample_rate"], fade_s, original)
+    saida = video_path.with_name(video_path.stem + "_narrado.mp4")
+    cmd = [FFMPEG.as_posix(), "-y", "-hide_banner", "-loglevel", "error", *entradas, "-filter_complex", grafo,
+           "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", str(info["sample_rate"]),
+           "-movflags", "+faststart", str(saida)]
+    print(f"   🎙️  Misturando a narração ({'som original substituído' if prep['modo'] == 'substituir' else 'som original abaixado enquanto a voz fala'})...")
+    ok, _, err = run_cmd(cmd, timeout=max(600, int(duracao * 2)))
+    if not ok or not saida.is_file() or saida.stat().st_size < 1024:
+        print(f"   ❌ Narração: o ffmpeg não conseguiu misturar as vozes: {err[-400:]}")
+        _apagar_arquivos([saida])
+        return False
+    os.replace(saida, video_path)
+    return True
+
+
+def info_da_narracao(prep):
+    """O que vai para o .json do vídeo: o modo do áudio e onde cada voz ficou (no tempo do vídeo aparado)."""
+    if not prep or not prep["vozes"]:
+        return None
+    return {"audio_original": prep["modo"],
+            "blocos": [{"texto": v["texto"], "inicio": v["inicio"], "fim": v["fim"], **({"cta": True} if v.get("cta") else {})}
+                       for v in prep["vozes"]]}
+
+
+def _log_narracao(opts):
+    if opts.get("narracoes"):
+        modo = "substitui o som original" if opts.get("audio_original") == "substituir" else "som original abaixa enquanto a voz fala"
+        print(f"   Narração: {len(opts['narracoes'])} bloco(s), {modo}")
+    if opts.get("cta") and opts.get("cta_modo") == "ponto":
+        print(f"   Chamada final: por cima do vídeo, em {opts['cta_inicio']:.1f}s do bruto")
 
 
 def render_edit(name):
@@ -6198,6 +6535,7 @@ def render_edit(name):
           f"tarja: {'sim' if opts['tarja'] else 'não'} | legenda: {'sim' if opts['legenda'] else 'não'} | "
           f"resumo: {'sim' if opts['resumo'] else 'não'} | chamada final: {'sim' if opts['cta'] else 'não'} | "
           f"espelhado: {'sim' if opts['espelhar'] else 'não'} | fade no fim: {'sim' if opts['fade'] else 'não'}")
+    _log_narracao(opts)
     ESPELHAR = opts["espelhar"]
     FADE_FINAL = opts["fade"]
     load_env_file()
@@ -6234,6 +6572,18 @@ def render_edit(name):
         if segs:
             text = " ".join(s["text"] for s in segs)
 
+    # Narração (roteiro) e chamada no ponto: a voz é gerada antes, porque a legenda dela entra na renderização.
+    prep, erro = preparar_narracao(opts, trechos, duration, visible.stem)
+    if erro:
+        print(f"❌ {erro} O corte continua como estava.")
+        _apagar_arquivos([trimmed] if trimmed else [])
+        return False
+    if prep:
+        import narracao
+        segs = narracao.mesclar_legendas(segs, prep["segmentos"], prep["janelas"], prep["modo"] == "substituir")
+        if prep["modo"] == "substituir":                                   # o resumo conta o que a narração diz
+            text = " ".join(v["texto"] for v in prep["vozes"] if not v.get("cta")) or text
+
     ass_path = None
     if opts["legenda"]:
         ass_path = TEMP_DIR / f"edicao_{visible.stem}_subs.ass"
@@ -6261,9 +6611,22 @@ def render_edit(name):
             pass
     if not ok or not tmp_out.exists():
         print("❌ Falha ao renderizar: o corte continua como estava.")
+        _apagar_arquivos(prep["arquivos"] if prep else [])
         return False
+    if prep:
+        narrou = aplicar_narracao(tmp_out, prep, FADE_CORTE_S if opts["fade"] else None)
+        _apagar_arquivos(prep["arquivos"])
+        if not narrou:
+            _apagar_arquivos([tmp_out])
+            print("❌ Falha ao colocar a narração: o corte continua como estava.")
+            return False
     intro_info = add_summary_intro(tmp_out, text, groq_api_key, STREAMER_NOME)
-    cta_info = add_cta_outro(tmp_out, fade=opts["fade"])
+    if opts.get("cta_modo") == "ponto":                                  # a chamada já foi falada por cima do vídeo
+        cta_info = prep["cta"] if prep else None
+        if cta_info is None:
+            print(f"   ⚠️  O corte saiu SEM a chamada final: {(prep or {}).get('cta_motivo') or 'a voz não saiu'}")
+    else:
+        cta_info = add_cta_outro(tmp_out, fade=opts["fade"])
     FADE_FINAL = True                                                    # o resto da execução volta ao padrão
     try:
         os.replace(str(tmp_out), str(visible))
@@ -6277,7 +6640,7 @@ def render_edit(name):
     meta.update({
         "bruto": False, "layout": LAYOUT_APLICADO, "camera_ampliacao": CAM_AMPLIACAO,
         "layout_salvo": None, "resumo_intro": intro_info, "cta_final": cta_info,
-        "trechos_mantidos": trechos,
+        "trechos_mantidos": trechos, "narracao": info_da_narracao(prep),
         "duracao_final_s": round(duration + (intro_info["duracao_s"] if intro_info else 0)
                                  + (cta_info["duracao_s"] if cta_info else 0), 2),
         "edicao": {"estado": "renderizado", "opcoes": opts, "em": datetime.now().isoformat()},
@@ -6406,6 +6769,7 @@ def render_edit_longo(name):
     O bruto nunca é alterado e o arquivo visível (videos_longos/NOME.mp4) só é trocado com o resultado completo.
     """
     import longos
+    import narracao
     global STREAMER_NOME
     name = Path(str(name)).name
     if not name.lower().endswith(".mp4") or name.startswith((".", "_")):
@@ -6420,7 +6784,13 @@ def render_edit_longo(name):
         print(f"❌ O vídeo bruto não foi encontrado ({raw}).")
         return False
     try:
-        opts = longos.normalizar_opcoes(json.loads(opts_path.read_text(encoding="utf-8")), normalize_trechos)
+        dados = json.loads(opts_path.read_text(encoding="utf-8"))
+        opts = longos.normalizar_opcoes(dados, normalize_trechos)
+        extra = narracao.normalizar(dados) if opts is not None else None   # roteiro narrado e chamada num ponto
+        if extra is None:
+            opts = None
+        else:
+            opts.update(extra)
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         opts, meta = None, None
@@ -6432,6 +6802,7 @@ def render_edit_longo(name):
     print(f"   Formato: horizontal 1920x1080 | legenda: {sim(opts['legenda'])} | títulos dos momentos: {sim(opts['capitulos'])} | "
           f"resumo: {sim(opts['resumo'])} | chamada final: {sim(opts['cta'])} | espelhado: {sim(opts['espelhar'])} | recorte: {sim(opts.get('recorte'))} | "
           f"fade no fim: {sim(opts['fade'])}")
+    _log_narracao(opts)
     load_env_file()
     groq_api_key = get_groq_key()
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
@@ -6459,10 +6830,19 @@ def render_edit_longo(name):
             source, duration = trimmed, get_video_duration(trimmed) or total
             segs = remap_segments(segs, trechos)
 
+        prep, erro = preparar_narracao(opts, trechos, duration, stem)     # a voz vem antes: a legenda dela entra no vídeo
+        if erro:
+            print(f"❌ {erro} O vídeo longo continua como estava.")
+            return False
+        if prep:
+            temporarios.extend(prep["arquivos"])
+
         caps = longos.capitulos(meta.get("momentos"), trechos, duration)
         ass_path = None
         if opts["legenda"] or opts["capitulos"]:
             falas = filter_portuguese_segments(segs) if opts["legenda"] and segs else []
+            if prep and opts["legenda"]:
+                falas = narracao.mesclar_legendas(falas, prep["segmentos"], prep["janelas"], prep["modo"] == "substituir")
             texto_ass = longos.montar_ass(falas, duration, caps if opts["capitulos"] else [], censor_profanity)
             if texto_ass:
                 ass_path = TEMP_DIR / f"longo_{stem}.ass"
@@ -6480,6 +6860,9 @@ def render_edit_longo(name):
         if not ok or not tmp_out.is_file() or tmp_out.stat().st_size < 1024:
             print(f"❌ Falha ao renderizar: o vídeo longo continua como estava. {erro[-400:]}")
             return False
+        if prep and not aplicar_narracao(tmp_out, prep, longos.edicao.FADE_FINAL_S if opts["fade"] else None):
+            print("❌ Falha ao colocar a narração: o vídeo longo continua como estava.")
+            return False
 
         resumo_info = cta_info = None
         resumo_motivo = cta_motivo = None
@@ -6487,7 +6870,10 @@ def render_edit_longo(name):
             texto = longos.texto_para_resumo(caps, segs, duration, tema=meta.get("tema"))
             resumo_info = add_summary_intro(tmp_out, texto, groq_api_key, STREAMER_NOME, formato="longo")
             resumo_motivo = None if resumo_info else EXTRAS_MOTIVO.get("resumo")
-        if opts["cta"]:
+        if opts["cta"] and opts.get("cta_modo") == "ponto":              # a chamada já foi falada por cima do vídeo
+            cta_info = prep["cta"] if prep else None
+            cta_motivo = None if cta_info else ((prep or {}).get("cta_motivo") or "a voz não saiu")
+        elif opts["cta"]:
             cta_info = add_cta_outro(tmp_out, formato="longo", fade=opts["fade"])
             cta_motivo = None if cta_info else EXTRAS_MOTIVO.get("cta")
         for etiqueta, info, motivo in (("resumo", resumo_info, resumo_motivo), ("chamada final", cta_info, cta_motivo)):
@@ -6508,6 +6894,7 @@ def render_edit_longo(name):
             "bruto": False, "trechos_mantidos": trechos,
             "capitulos": caps if opts["capitulos"] else [],
             "resumo_intro": resumo_info, "resumo_motivo": resumo_motivo, "cta_final": cta_info, "cta_motivo": cta_motivo,
+            "narracao": info_da_narracao(prep),
             "duracao_final_s": round(final_s, 2),
             "edicao": {"estado": "renderizado", "opcoes": opts, "em": datetime.now().isoformat()},
         })
@@ -6907,6 +7294,10 @@ def main():
                         help="Sugere títulos para um corte pronto (a IA lê a transcrição guardada) e imprime TITULOS_JSON=[...]")
     parser.add_argument("--sugerir-descricoes", metavar="CORTE.mp4", dest="sugerir_descricoes",
                         help="Sugere descrições para um corte ou vídeo longo prontos (a IA lê a transcrição/os momentos guardados) e imprime DESCRICOES_JSON=[...]")
+    parser.add_argument("--narracao-audio", choices=["substituir", "abaixar"], default="substituir", dest="narracao_audio",
+                        help="Modo Narração por IA: o som original sai (substituir, padrão) ou fica baixo enquanto a voz fala (abaixar)")
+    parser.add_argument("--sugerir-roteiro", metavar="CORTE.mp4", dest="sugerir_roteiro",
+                        help="Sugere um roteiro de narração para um corte ou vídeo longo (a IA lê a fala/os momentos) e imprime ROTEIRO_JSON=[...]")
     parser.add_argument("--preparar-tarja", metavar="ARTE.mp4", dest="preparar_tarja",
                         help="Prepara o vídeo da tarja animada (recorta a arte, 1080x326, sem som) e salva em assets/tarja_animada.mp4")
     parser.add_argument("--renderizar", metavar="CORTE.mp4",
@@ -7008,6 +7399,9 @@ def main():
     if args.sugerir_descricoes:
         sys.exit(0 if suggest_descriptions_for_clip(args.sugerir_descricoes, args.biblioteca) else 1)
 
+    if args.sugerir_roteiro:
+        sys.exit(0 if suggest_script_for_clip(args.sugerir_roteiro, args.biblioteca) else 1)
+
     if args.preparar_tarja:
         if not resolve_ffmpeg():
             print(f"❌ ffmpeg não encontrado em {FFMPEG} nem no PATH")
@@ -7047,6 +7441,8 @@ def main():
 
     url = args.url
     audio_mode = args.audio
+    global NARRACAO_AUDIO
+    NARRACAO_AUDIO = args.narracao_audio
 
     if not url:
         url, audio_mode, repair_path = show_interactive_menu()
