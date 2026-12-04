@@ -184,6 +184,17 @@ CAM_SHARPEN = "unsharp=5:5:0.8:5:5:0.0"
 LAYOUTS_DIR = Path("layouts_salvos")
 ENCAIXE_TOLERANCIA = 0.03       # caixa com proporção até 3% diferente do espaço: preenche o bloco (sem sobras visíveis)
 ESPELHAR = False                # espelha o vídeo na horizontal (edição); vem da opção "espelhar" do corte
+FADE_FINAL = True               # fade de vídeo e de áudio no fim do corte (edição); vem da opção "fade" do corte
+
+
+def filtro_fade_video(inicio, duracao=1.5):
+    """Fade de vídeo no fim, ou "null" (passa direto) com a opção "fade" desligada na edição."""
+    return f"fade=t=out:st={inicio:.2f}:d={duracao}" if FADE_FINAL else "null"
+
+
+def filtro_fade_audio(inicio, duracao=1.5):
+    """",afade=..." para o fim da cadeia de áudio, ou "" com a opção "fade" desligada na edição."""
+    return f",afade=t=out:st={inicio:.2f}:d={duracao}" if FADE_FINAL else ""
 CUSTOM_CAM_MIN_HEIGHT = 300
 CUSTOM_CAM_MAX_HEIGHT = 1100
 CUSTOM_ORDERS = ("cam_primeiro", "game_primeiro")
@@ -4401,7 +4412,7 @@ def export_fit_layout(input_path, output_path, ass_path, hook_data, effective_du
         label = "[wmarked]"
 
     fade_start = max(0, effective_duration - 1.5)
-    graph += f";{label}fade=t=out:st={fade_start:.2f}:d=1.5[vout]"
+    graph += f";{label}{filtro_fade_video(fade_start)}[vout]"
 
     if is_ia:
         cmd += ["-i", str(tts_audio_path)]
@@ -4409,8 +4420,8 @@ def export_fit_layout(input_path, output_path, ass_path, hook_data, effective_du
     else:
         audio_map = "0:a?"
     af = ("asetpts=PTS-STARTPTS,aresample=async=1:first_pts=0,"
-          "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=summary,"
-          f"afade=t=out:st={fade_start:.2f}:d=1.5")
+          "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=summary"
+          + filtro_fade_audio(fade_start))
 
     cmd += [
         "-filter_complex", graph,
@@ -4897,10 +4908,10 @@ def build_cam_cmd(input_path, output_path, ass_path, band_path, geo, effective_d
         label = "[wmarked]"
 
     fade_start = max(0, effective_duration - 1.5)
-    graph += f";{label}fade=t=out:st={fade_start:.2f}:d=1.5[vout]"
+    graph += f";{label}{filtro_fade_video(fade_start)}[vout]"
     af = ("asetpts=PTS-STARTPTS,aresample=async=1:first_pts=0,"
-          "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=summary,"
-          f"afade=t=out:st={fade_start:.2f}:d=1.5")
+          "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=summary"
+          + filtro_fade_audio(fade_start))
     return [
         FFMPEG.as_posix(), "-y", "-hide_banner", "-loglevel", "error", "-fflags", "+genpts",
         "-i", str(input_path),
@@ -5548,7 +5559,7 @@ def cta_text():
     return CTA_TEXT
 
 
-def add_cta_outro(output_path, formato=None):
+def add_cta_outro(output_path, formato=None, fade=True):
     """Acrescenta no FIM de um corte pronto uma chamada narrada (like, compartilhar, inscrever-se).
 
     `formato="longo"`: vídeo longo horizontal (sem o limite de 60 s; quem chama decide se liga).
@@ -5601,8 +5612,10 @@ def add_cta_outro(output_path, formato=None):
         if not create_intro_ass(events, ass_path, outro_seconds, formato=formato):
             return _skip("cta", "falha ao criar a legenda da chamada")
         fade_out_at = max(0.0, outro_seconds - CTA_FADE_SECONDS)
-        pre = (f"eq=brightness=-0.12,fade=t=in:st=0:d={CTA_FADE_SECONDS},"
-               f"fade=t=out:st={fade_out_at:.2f}:d={CTA_FADE_SECONDS}")
+        pre = "eq=brightness=-0.12"
+        if fade:                                     # sem fade (opção da edição): o final não escurece nem clareia
+            pre += (f",fade=t=in:st=0:d={CTA_FADE_SECONDS},"
+                    f"fade=t=out:st={fade_out_at:.2f}:d={CTA_FADE_SECONDS}")
         ok, _, err = run_cmd(build_intro_cmd(frame_path, tts_path, ass_path, outro_path, outro_seconds, info, pre),
                              timeout=300)
         if not ok or not outro_path.exists():
@@ -5870,7 +5883,7 @@ def normalize_edit_options(data):
         return None
     if trechos:
         opts["trechos"] = trechos
-    for key in ("tarja", "legenda", "resumo", "cta"):
+    for key in ("tarja", "legenda", "resumo", "cta", "fade"):    # "fade": fade de vídeo e áudio no fim (ligado por padrão)
         value = data.get(key, True)
         if not isinstance(value, bool):
             return None
@@ -6159,7 +6172,7 @@ def render_edit(name):
     Só troca o arquivo visível (cortes_prontos/NOME.mp4) quando o resultado completo está pronto: se algo falhar,
     o corte continua como estava.
     """
-    global CUSTOM_LAYOUT, STREAMER_NOME, FIT_SUBTITLE_BELOW_VIDEO, ESPELHAR
+    global CUSTOM_LAYOUT, STREAMER_NOME, FIT_SUBTITLE_BELOW_VIDEO, ESPELHAR, FADE_FINAL
     name = Path(str(name)).name
     if not name.lower().endswith(".mp4") or name.startswith((".", "_")):
         print(f"❌ Nome de corte inválido: {name!r}")
@@ -6184,8 +6197,9 @@ def render_edit(name):
     print(f"   Layout: {'câmera + gameplay (caixas)' if opts['layout'] == 'empilhado' else 'tela inteira'} | "
           f"tarja: {'sim' if opts['tarja'] else 'não'} | legenda: {'sim' if opts['legenda'] else 'não'} | "
           f"resumo: {'sim' if opts['resumo'] else 'não'} | chamada final: {'sim' if opts['cta'] else 'não'} | "
-          f"espelhado: {'sim' if opts['espelhar'] else 'não'}")
+          f"espelhado: {'sim' if opts['espelhar'] else 'não'} | fade no fim: {'sim' if opts['fade'] else 'não'}")
     ESPELHAR = opts["espelhar"]
+    FADE_FINAL = opts["fade"]
     load_env_file()
     groq_api_key = get_groq_key()
     ensure_dirs()
@@ -6249,7 +6263,8 @@ def render_edit(name):
         print("❌ Falha ao renderizar: o corte continua como estava.")
         return False
     intro_info = add_summary_intro(tmp_out, text, groq_api_key, STREAMER_NOME)
-    cta_info = add_cta_outro(tmp_out)
+    cta_info = add_cta_outro(tmp_out, fade=opts["fade"])
+    FADE_FINAL = True                                                    # o resto da execução volta ao padrão
     try:
         os.replace(str(tmp_out), str(visible))
     except OSError as e:
@@ -6415,7 +6430,8 @@ def render_edit_longo(name):
     sim = lambda v: "sim" if v else "não"
     print(f"🎞️  Renderizando o vídeo longo de novo: {name}")
     print(f"   Formato: horizontal 1920x1080 | legenda: {sim(opts['legenda'])} | títulos dos momentos: {sim(opts['capitulos'])} | "
-          f"resumo: {sim(opts['resumo'])} | chamada final: {sim(opts['cta'])} | espelhado: {sim(opts['espelhar'])} | recorte: {sim(opts.get('recorte'))}")
+          f"resumo: {sim(opts['resumo'])} | chamada final: {sim(opts['cta'])} | espelhado: {sim(opts['espelhar'])} | recorte: {sim(opts.get('recorte'))} | "
+          f"fade no fim: {sim(opts['fade'])}")
     load_env_file()
     groq_api_key = get_groq_key()
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
@@ -6458,7 +6474,7 @@ def render_edit_longo(name):
         tmp_out = TEMP_DIR / f"longo_{stem}.mp4"
         temporarios.append(tmp_out)
         origem = get_video_dimensions(source) if opts.get("recorte") else None
-        comando = longos.comando_final(FFMPEG.as_posix(), source, ass_path, duration, tmp_out, espelhar=opts["espelhar"],
+        comando = longos.comando_final(FFMPEG.as_posix(), source, ass_path, duration, tmp_out, espelhar=opts["espelhar"], fade=opts["fade"],
                                        recorte=opts.get("recorte"), origem=origem if origem and all(origem) else None)
         ok, erro = run_ffmpeg_progress(comando, duration, "Renderizando")
         if not ok or not tmp_out.is_file() or tmp_out.stat().st_size < 1024:
@@ -6472,7 +6488,7 @@ def render_edit_longo(name):
             resumo_info = add_summary_intro(tmp_out, texto, groq_api_key, STREAMER_NOME, formato="longo")
             resumo_motivo = None if resumo_info else EXTRAS_MOTIVO.get("resumo")
         if opts["cta"]:
-            cta_info = add_cta_outro(tmp_out, formato="longo")
+            cta_info = add_cta_outro(tmp_out, formato="longo", fade=opts["fade"])
             cta_motivo = None if cta_info else EXTRAS_MOTIVO.get("cta")
         for etiqueta, info, motivo in (("resumo", resumo_info, resumo_motivo), ("chamada final", cta_info, cta_motivo)):
             if motivo:

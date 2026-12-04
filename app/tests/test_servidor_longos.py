@@ -202,9 +202,9 @@ class TestEdicao(BaseLongos):
     def test_validar_opcoes(self):
         ok = servidor.Estado.validar_opcoes_longo(self.OPCOES)
         self.assertEqual(ok, {"legenda": True, "capitulos": False, "resumo": True, "cta": False, "titulo": "Meu vídeo",
-                              "espelhar": False, "trechos": [[0.0, 30.0], [40.0, 80.0]]})
+                              "fade": True, "espelhar": False, "trechos": [[0.0, 30.0], [40.0, 80.0]]})
         self.assertEqual(servidor.Estado.validar_opcoes_longo({}),
-                         {"legenda": True, "capitulos": True, "resumo": True, "cta": True, "espelhar": False})
+                         {"legenda": True, "capitulos": True, "resumo": True, "cta": True, "fade": True, "espelhar": False})
         self.assertIs(servidor.Estado.validar_opcoes_longo({"espelhar": True})["espelhar"], True)
         with self.assertRaises(ValueError):
             servidor.Estado.validar_opcoes_longo({"espelhar": "sim"})

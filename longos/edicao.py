@@ -11,7 +11,7 @@ PRESET_FINAL = "fast"            # a renderização de 12 minutos precisa ser vi
 CRF_FINAL = 18
 FADE_FINAL_S = 0.5               # fade de vídeo e de áudio no fim
 LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
-OPCOES_BOOL = ("legenda", "resumo", "cta", "capitulos")
+OPCOES_BOOL = ("legenda", "resumo", "cta", "capitulos", "fade")   # "fade": fade de vídeo e áudio no fim
 CAPITULO_DURACAO_S = 4.5         # quanto tempo o título do momento fica na tela
 LARGURA, ALTURA = 1920, 1080     # o vídeo final é sempre horizontal 16:9
 RECORTE_MIN = 0.05               # o recorte nunca é menor que 5% do quadro em cada sentido
@@ -186,18 +186,19 @@ def _caminho_filtro(caminho):
 
 
 def comando_final(ffmpeg, fonte, ass, duracao, saida, preset=PRESET_FINAL, crf=CRF_FINAL, espelhar=False,
-                  recorte=None, origem=None):
+                  recorte=None, origem=None, fade=True):
     """Renderização final: legenda/títulos queimados (se houver ASS), volume uniforme e fade no fim. Sempre 1920x1080.
 
     espelhar: inverte direita e esquerda ANTES da legenda, então o texto continua legível.
     recorte: {x,y,w,h} (frações do quadro) usado no lugar do quadro inteiro. `origem` = (largura, altura) do vídeo de
     entrada (padrão 1920x1080). Recorte quase 16:9 só preenche o quadro; outro formato aparece INTEIRO, centralizado sobre
-    uma cópia desfocada dele mesmo (nada é cortado nem esticado)."""
+    uma cópia desfocada dele mesmo (nada é cortado nem esticado).
+    fade: False tira o fade de vídeo e de áudio do fim (opção "fade" da edição)."""
     depois = []                                        # o que vem depois do recorte/espelho: legenda e fade
     if ass:
         depois.append(f"subtitles='{_caminho_filtro(ass)}'")
     audio = [LOUDNORM]
-    if duracao and duracao >= 2 * FADE_FINAL_S + 1:
+    if fade and duracao and duracao >= 2 * FADE_FINAL_S + 1:
         inicio = duracao - FADE_FINAL_S
         depois.append(f"fade=t=out:st={inicio:.2f}:d={FADE_FINAL_S}")
         audio.append(f"afade=t=out:st={inicio:.2f}:d={FADE_FINAL_S}")

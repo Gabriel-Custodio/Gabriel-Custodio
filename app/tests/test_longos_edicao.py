@@ -38,7 +38,7 @@ def trechos_ok(valor):
 class TestOpcoes(unittest.TestCase):
     def test_padrao_tudo_ligado_e_sem_trechos(self):
         self.assertEqual(longos.normalizar_opcoes({}, trechos_ok),
-                         {"legenda": True, "resumo": True, "cta": True, "capitulos": True, "espelhar": False})
+                         {"legenda": True, "resumo": True, "cta": True, "capitulos": True, "fade": True, "espelhar": False})
         self.assertIs(longos.normalizar_opcoes({"espelhar": True}, trechos_ok)["espelhar"], True)
         self.assertIsNone(longos.normalizar_opcoes({"espelhar": 1}, trechos_ok))
 
@@ -370,8 +370,9 @@ class TestRenderLongo(unittest.TestCase):
             return None
         return {"texto": "Abertura.", "duracao_s": 7.0, "juncao": "copia"}
 
-    def fake_cta(self, caminho, formato=None):
+    def fake_cta(self, caminho, formato=None, fade=True):
         self.extras["cta"] = formato
+        self.extras["cta_fade"] = fade
         if "cta" in self.falhar:
             g.EXTRAS_MOTIVO["cta"] = "falha ao pegar o quadro"
             return None
@@ -412,6 +413,22 @@ class TestRenderLongo(unittest.TestCase):
         self.assertEqual(self.extras["resumo"][2], "Fulano")
         self.assertIn("Momento 1 (SUSTO NO BAU): vamos abrir o bau agora", self.extras["resumo"][0])
         self.assertEqual(list(Path("temp").glob("*")), [])
+
+    def test_fade_desligado_tira_o_fade_do_video_do_audio_e_da_chamada(self):
+        self.escrever_opcoes({"fade": False})
+        self.assertTrue(self.rodar())
+        _, cmd, _ = self.cmds[0]
+        self.assertNotIn("fade=t=out", cmd[cmd.index("-vf") + 1])
+        self.assertNotIn("afade", cmd[cmd.index("-af") + 1])
+        self.assertIs(self.extras["cta_fade"], False)
+        self.assertIs(self.meta_atual()["edicao"]["opcoes"]["fade"], False)
+
+    def test_fade_ligado_por_padrao(self):
+        self.assertTrue(self.rodar())
+        _, cmd, _ = self.cmds[0]
+        self.assertIn("fade=t=out", cmd[cmd.index("-vf") + 1])
+        self.assertIn("afade=t=out", cmd[cmd.index("-af") + 1])
+        self.assertIs(self.extras["cta_fade"], True)
 
     def test_renderiza_com_recorte_e_espelhar(self):
         caixa = {"x": 0.6, "y": 0.5, "w": 0.35, "h": 0.45}

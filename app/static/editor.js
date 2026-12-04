@@ -448,6 +448,7 @@ function edAbrir(corte, lib = "cortes") {
   $("ed-legenda").checked = op ? op.legenda : true;
   $("ed-resumo").checked = op ? op.resumo : true;
   $("ed-cta").checked = op ? op.cta : true;
+  $("ed-fade").checked = !op || op.fade !== false;          // edições antigas (sem a opção) tinham fade
   $("ed-espelhar").checked = !!(op && op.espelhar);
   ED.tarja = $("ed-tarja").checked;
   ED.manter = false;
@@ -483,6 +484,7 @@ function edAbrirLongo(v) {
   $("ed-capitulos").checked = op ? op.capitulos : true;
   $("ed-resumo").checked = op ? op.resumo : true;
   $("ed-cta").checked = op ? op.cta : true;
+  $("ed-fade").checked = !op || op.fade !== false;
   $("ed-espelhar").checked = !!(op && op.espelhar);
   $("ed-renderizar").disabled = false;
   edRecImg.removeAttribute("src");
@@ -629,7 +631,7 @@ $("ed-sugerir").addEventListener("click", async () => {
 function edOpcoes() {
   if (edLongo()) {
     const lo = { legenda: $("ed-legenda").checked, capitulos: $("ed-capitulos").checked,
-                 resumo: $("ed-resumo").checked, cta: $("ed-cta").checked, espelhar: $("ed-espelhar").checked };
+                 resumo: $("ed-resumo").checked, cta: $("ed-cta").checked, fade: $("ed-fade").checked, espelhar: $("ed-espelhar").checked };
     if ($("ed-rec-usar").checked) lo.recorte = ED.rec;         // sem a opção ligada, o quadro inteiro
     const aparado = TLUI.trechos();                           // null = vídeo inteiro
     if (aparado) lo.trechos = aparado;
@@ -638,7 +640,7 @@ function edOpcoes() {
     return lo;
   }
   const o = { layout: edLayout(), tarja: $("ed-tarja").checked, legenda: $("ed-legenda").checked,
-              resumo: $("ed-resumo").checked, cta: $("ed-cta").checked, espelhar: $("ed-espelhar").checked };
+              resumo: $("ed-resumo").checked, cta: $("ed-cta").checked, fade: $("ed-fade").checked, espelhar: $("ed-espelhar").checked };
   if (o.layout === "empilhado") {
     Object.assign(o, { cam: ED.cam, game: ED.game, cam_altura: ED.camAltura, ordem: ED.ordem });
   }

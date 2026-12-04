@@ -46,7 +46,7 @@ PORTA_PADRAO = 8765
 MODOS = {"ia": "Narração por IA", "gameplay": "Gameplay / Streamer", "original": "Áudio original"}
 LAYOUTS = {"cam", "fit", "clipflow"}
 FUNDOS = {"blur", "black"}
-RECURSOS = ["edicao", "linha_do_tempo", "canais", "monitor_lives", "titulo_editavel", "video_longo", "videos_longos", "segundo_link", "descricao", "reedicao", "recriar"]      # o que este servidor sabe fazer; a página confere (servidor antigo + página nova = aviso)
+RECURSOS = ["edicao", "linha_do_tempo", "canais", "monitor_lives", "titulo_editavel", "video_longo", "videos_longos", "segundo_link", "descricao", "reedicao", "recriar", "fade"]      # o que este servidor sabe fazer; a página confere (servidor antigo + página nova = aviso)
 RE_SLUG = re.compile(r"^[a-z0-9_-]{1,40}$")
 CAM_ALTURA_MIN, CAM_ALTURA_MAX, CAM_ALTURA_PADRAO = 300, 1100, 600
 ORDENS = ("cam_primeiro", "game_primeiro")
@@ -351,7 +351,7 @@ class Estado:
         if not isinstance(dados, dict) or dados.get("layout") not in ("inteiro", "empilhado"):
             raise ValueError("Escolha o layout: tela inteira ou câmera + gameplay.")
         opcoes = {"layout": dados["layout"]}
-        for chave in ("tarja", "legenda", "resumo", "cta"):
+        for chave in ("tarja", "legenda", "resumo", "cta", "fade"):
             valor = dados.get(chave, True)
             if not isinstance(valor, bool):
                 raise ValueError("Opção inválida.")
@@ -625,7 +625,7 @@ class Estado:
         if not isinstance(dados, dict):
             raise ValueError("Opções inválidas.")
         opcoes = {}
-        for chave in ("legenda", "capitulos", "resumo", "cta"):
+        for chave in ("legenda", "capitulos", "resumo", "cta", "fade"):
             valor = dados.get(chave, True)
             if not isinstance(valor, bool):
                 raise ValueError("Opção inválida.")

@@ -4,6 +4,7 @@ Tudo com mocks: nenhum ffmpeg, yt-dlp ou rede. Rodar na pasta do projeto:
     python -m unittest discover -s app/tests -v
 """
 import json
+import shutil
 import os
 import sys
 import tempfile
@@ -341,7 +342,7 @@ class TestEdicaoNoServidor(BaseEditor):
         self.esperar_fim()
         salvo = json.loads((self.saida / "_edicoes" / "corte_gameplay_1_TESTE.json").read_text(encoding="utf-8"))
         self.assertEqual(salvo, {"layout": "inteiro", "tarja": False, "legenda": True, "resumo": True, "cta": False,
-                                 "espelhar": False})
+                                 "fade": True, "espelhar": False})
         self.assertTrue(g.normalize_edit_options(salvo))
 
     def test_editar_pedidos_invalidos(self):
@@ -559,7 +560,8 @@ class TestOpcoesDeEdicao(unittest.TestCase):
         o = g.normalize_edit_options(OPCOES_EMPILHADO)
         self.assertEqual((o["layout"], o["cam_altura"], o["tarja"], o["resumo"]), ("empilhado", 640, True, False))
         self.assertEqual(g.normalize_edit_options(OPCOES_INTEIRO),
-                         {"layout": "inteiro", "tarja": False, "legenda": True, "resumo": True, "cta": False, "espelhar": False})
+                         {"layout": "inteiro", "tarja": False, "legenda": True, "resumo": True, "cta": False, "fade": True,
+                          "espelhar": False})
         self.assertEqual(g.normalize_edit_options({"layout": "inteiro"})["tarja"], True)       # padrão: tudo ligado
         self.assertIs(g.normalize_edit_options({"layout": "inteiro"})["espelhar"], False)      # espelhar: desligado por padrão
         self.assertIs(g.normalize_edit_options({"layout": "inteiro", "espelhar": True})["espelhar"], True)
@@ -602,8 +604,9 @@ class TestRenderizarEdicao(BaseScript):
             self.extras["intro"] = (texto, streamer, os.environ.get("CORTES_RESUMO"))
             return {"duracao_s": 7.0, "texto": "resumo"} if os.environ.get("CORTES_RESUMO") == "1" else None
 
-        def cta(path):
+        def cta(path, fade=True):
             self.extras["cta"] = os.environ.get("CORTES_CTA")
+            self.extras["cta_fade"] = fade
             return {"duracao_s": 5.0} if os.environ.get("CORTES_CTA") == "1" else None
         with mock.patch.object(g, "run_cmd", run), mock.patch.object(g, "get_video_dimensions", lambda *_: (1920, 1080)), \
                 mock.patch.object(g, "load_env_file", lambda *a, **k: None), mock.patch.object(g, "get_groq_key", lambda: "chave"), \
@@ -631,6 +634,38 @@ class TestRenderizarEdicao(BaseScript):
         self.assertIn("vstack=inputs=3", grafo)
         self.assertIn("subtitles=", grafo)
         self.assertEqual(str(self.out / "_brutos" / self.NOME), [c for c in self.cmds if "-filter_complex" in c][0][self.cmds[0].index("-i") + 1])
+
+    def _grafo_e_audio(self):
+        cmd = [c for c in self.cmds if "-filter_complex" in c][0]
+        return cmd[cmd.index("-filter_complex") + 1], cmd[cmd.index("-af") + 1]
+
+    def test_fade_ligado_por_padrao(self):
+        for opcoes in (OPCOES_EMPILHADO, OPCOES_INTEIRO):
+            with self.subTest(layout=opcoes["layout"]):
+                for pasta in ("_brutos", "_edicoes"):
+                    shutil.rmtree(self.out / pasta, ignore_errors=True)
+                self.montar({**opcoes, "cta": True})
+                self.assertTrue(self.renderizar())
+                grafo, audio = self._grafo_e_audio()
+                self.assertIn("fade=t=out", grafo)
+                self.assertIn("afade=t=out", audio)
+                self.assertIs(self.extras["cta_fade"], True)
+                self.assertIs(self.meta()["edicao"]["opcoes"]["fade"], True)
+
+    def test_fade_desligado_termina_seco_nos_dois_layouts(self):
+        for opcoes in (OPCOES_EMPILHADO, OPCOES_INTEIRO):
+            with self.subTest(layout=opcoes["layout"]):
+                for pasta in ("_brutos", "_edicoes"):
+                    shutil.rmtree(self.out / pasta, ignore_errors=True)
+                self.montar({**opcoes, "cta": True, "fade": False})
+                self.assertTrue(self.renderizar())
+                grafo, audio = self._grafo_e_audio()
+                self.assertNotIn("fade=t=out", grafo)
+                self.assertNotIn("afade", audio)
+                self.assertIn("loudnorm", audio)                           # o resto do áudio continua igual
+                self.assertIs(self.extras["cta_fade"], False)              # a chamada final também sai sem fade
+                self.assertIs(self.meta()["edicao"]["opcoes"]["fade"], False)
+                self.assertIs(g.FADE_FINAL, True)                          # volta ao padrão depois da edição
 
     def test_opcoes_desligadas_nao_chamam_resumo_nem_chamada(self):
         self.montar({**OPCOES_EMPILHADO, "tarja": False, "legenda": False, "resumo": False, "cta": False})
